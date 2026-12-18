@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "HydrogenMusic",
+  "version": "../../package.json",
+  "identifier": "com.nexvrek.hydrogenmusic.setup",
+  "build": {
+    "frontendDist": "../../dist-setup"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../icons/icon.ico"]
+  }
+}

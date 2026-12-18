@@ -1,0 +1,43 @@
+[package]
+name = "hydrogen-setup"
+# 版本号真源是 tauri.conf.json 指向的 package.json（三处版本同步规则），这里的数字不参与展示
+version = "0.0.0"
+description = "HydrogenMusic installer shell: install / update / uninstall UI around the NSIS package"
+authors = ["Nexvrek"]
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "hydrogen-setup"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# 只用默认特性：tauri-build 会核对 Cargo 里声明的 CLI 管理特性（protocol-asset 等）与 tauri.conf.json 是否一致，为了跟主 crate 共用编译缓存去声明用不到的特性会直接编译失败
+tauri = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# overlay 头里的 payload 校验和
+sha2 = "0.10"
+chrono = "0.4"
+
+# 整个 crate 只在 Windows 上有意义（NSIS、注册表、Known Folder），main.rs 顶部 compile_error 拦其他平台
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Environment",
+  "Win32_System_Registry",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }

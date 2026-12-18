@@ -1,0 +1,55 @@
+#!/bin/sh
+# main 只接受发布脚本的快照提交（scripts/release.ps1 走 commit-tree，不经过本 hook）。
+# .claude/rules/* 每份不得超过 10 KB。
+# 规则文档只留本地，不允许提交 .claude/rules/ 下的文件。
+# 代码里禁止出现日式引号 U+300C / U+300D，统一用引号（“…” 或 "…"）。
+# 启用（仓库根执行一次）：git config core.hooksPath .githooks
+
+branch=$(git symbolic-ref --short HEAD 2>/dev/null)
+if [ "$branch" = "main" ]; then
+  echo "禁止在 main 上直接提交：日常开发在 dev，发布用 scripts/release.ps1" >&2
+  exit 1
+fi
+
+limit=10240
+failed=0
+for f in .claude/rules/*; do
+  [ -f "$f" ] || continue
+  size=$(wc -c < "$f" | tr -d ' ')
+  if [ "$size" -gt "$limit" ]; then
+    printf '规则文件超过 10 KB：%s（%s 字节，上限 %s）\n' "$f" "$size" "$limit" >&2
+    failed=1
+  fi
+done
+if [ "$failed" -ne 0 ]; then
+  echo '请先精简，再按使用阶段拆分后再提交。' >&2
+  exit 1
+fi
+
+if git diff --cached --name-only | grep -qE '^\.claude/rules/'; then
+  echo '规则文档只留本地，不要提交 .claude/rules/ 下的文件。' >&2
+  git diff --cached --name-only | grep -E '^\.claude/rules/' | head -20 >&2
+  exit 1
+fi
+
+# 用字节拼出 U+300C / U+300D，避免本脚本自身命中检查规则。
+lq=$(printf '\343\200\214')
+rq=$(printf '\343\200\215')
+bad=0
+while IFS= read -r f; do
+  case "$f" in
+    *.rs | *.vue | *.ts | *.js | *.mjs | *.cjs | *.sh | *.ps1 | *.py | *.dart | *.html | *.css | *.scss | *.yaml | *.yml | *.sql) ;;
+    *) continue ;;
+  esac
+  if git diff --cached -U0 -- "$f" | grep -qE "^\+.*($lq|$rq)"; then
+    printf '代码里出现日式引号：%s\n' "$f" >&2
+    bad=1
+  fi
+done <<EOF
+$(git diff --cached --name-only --diff-filter=ACM)
+EOF
+if [ "$bad" -ne 0 ]; then
+  echo '请改用引号（“…” 或 "…"）。' >&2
+  exit 1
+fi
+exit 0

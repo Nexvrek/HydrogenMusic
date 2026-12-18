@@ -1,0 +1,43 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "useDefineForClassFields": true,
+    "module": "ESNext",
+    /* lib 提到 ES2022 而 target 留在 ES2020：lib 管"哪些 API 的类型可见"，target 管"允许发什么语法"，
+       真正的转译是 Vite 干的（vite.config.ts 没设 build.target）。只提 lib 不提 target，
+       就不会放行一批 Vite 那边没对齐的语法。
+       可以提的依据不是"WebView2 大概挺新"，是这个仓库的 Chromium 下限已经被自己的代码钉死了：
+       src 里用了 CSS :has()（要 105 以上）和 crypto.randomUUID（92 以上），
+       而 ES2022 的全部内容 Chromium 93 就齐了，严格低于已有下限，不引入任何新的运行时门槛 */
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "skipLibCheck": true,
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    /* 测试导入了 scripts/ 下的两个 .mjs（打包工具、发布 manifest 工具）。开着这个让 TS 直接从
+       源码推类型，不用手写一份会漂移的声明文件。不开 checkJs，所以不会从 .js 里报错出来。
+       代价是那两个脚本进了依赖图：改它们的导出面会影响生产构建能不能过 */
+    "allowJs": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "preserve",
+
+    /* Linting */
+    "strict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"]
+    }
+  },
+  /* tests 也要检查：改 store 签名时编译器只点名生产代码是不够的，测试里"参数传了 undefined
+     但当时没有读取点"这类漏网靠运行时根本暴露不出来，2026-09-10 那轮就漏了十八处。
+     检查它意味着测试的类型错误会挡住生产构建，那是想要的：这道门本来就在
+     （提交前的 verify 第一步就是它），只开一道更松的门等于只扩了一半射程 */
+  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue", "tests/**/*.ts"],
+  "references": [{ "path": "./tsconfig.node.json" }]
+}

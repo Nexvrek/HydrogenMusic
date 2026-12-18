@@ -1,0 +1,132 @@
+[package]
+name = "hydrogen-music"
+version = "1.0.0"
+description = "Arknights-themed lightweight music player"
+authors = ["Nexvrek"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "hydrogen_music_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+# 精确固定：caret 范围下依赖更新可能解析到更高版本，静默绕开下方 [patch.crates-io] 的本地 ShellExecuteW 补丁；升级前必须重新核对上游行为
+tauri-plugin-updater = "=2.10.1"
+# 单实例：settings/session/appdata/download manifest 的锁与临时文件唯一性只在单进程内成立，双开会互踩（TMP_SEQ 各自从 0 起、clean_orphan_tmp 误删对方在写文件、最后写入者覆盖）；由 lib.rs 的 run() 入口用原生命名 Mutex（Global\ + 用户 SID，每用户一实例）保证
+minisign-verify = "0.2.5"
+serde = { version = "1", features = ["derive"] }
+# raw_value：插件返回值只校验语法、原样转给前端，Rust 不为它建整棵 Value 树
+serde_json = { version = "1", features = ["raw_value"] }
+encoding_rs = "0.8"
+lofty = "0.22"
+walkdir = "2"
+base64 = "0.22"
+reqwest = { version = "0.12", features = ["cookies", "json", "blocking"] }
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+ecb = "0.1"
+rand = "0.8"
+hex = "0.4"
+md-5 = "0.10"
+# 离线 MV 导入校验白名单：文件内容 sha256（内容寻址，移动位置不失效）
+sha2 = "0.10"
+# 插件 host.crypto 的 sha1（有平台的请求签名基于它）。与 sha2/md-5 同为 digest 0.10 代
+sha1 = "0.10"
+num-bigint = "0.4"
+# 插件沙箱：QuickJS 嵌入。能力全靠宿主注入，沙箱内没有 fetch/定时器/文件系统；Eval intrinsic 必须启用，否则插件源码本身编译不了
+rquickjs = { version = "0.12", features = ["futures"] }
+# 插件包解析：只读固定条目名，不解压到磁盘。关掉默认特性只留 deflate，缩小攻击面
+zip = { version = "4", default-features = false, features = ["deflate"] }
+# 插件 host.crypto 的 hmacSha256。必须是 0.12 代（配 digest 0.10 / sha2 0.10），
+# 0.13 配的是 digest 0.11，与本项目的 sha2/md-5 对不上
+hmac = "0.12"
+# rt/net：插件 actor 线程内建 current_thread runtime，reqwest 需要 IO 驱动；macros 供 updater 取消 select 使用
+tokio = { version = "1", features = ["sync", "time", "rt", "net", "macros"] }
+chrono = "0.4"
+# 暂存更新启动时判断目标版本是否高于当前版本
+semver = "1"
+stratum-dsp = "1"
+# 解码（原生播放引擎与 BPM 取样共用）。默认特性已含 flac/ogg/vorbis/wav/pcm/adpcm/mkv 与标签读取，这里补上其余曲库格式。
+# stratum-dsp 自己还带一份 0.5，那是它内部用的，与这份不互通也不需要互通
+symphonia = { version = "0.6.1", features = ["mp3", "aac", "isomp4", "alac", "aiff"] }
+# opus 解码：symphonia 自己没有 opus 解码器。默认 bundled 特性用 cmake 从源码编 libopus 并静态链接，编译机得装 cmake
+symphonia-adapter-libopus = "0.3"
+# 音频输出（Windows 下是 WASAPI 共享模式）。回调线程里只做取样本、乘增益，见 audio/render.rs
+cpal = "0.18"
+# 解码线程到输出回调的单生产者单消费者无锁环形队列，回调里不能拿锁
+rtrb = "0.4"
+# 采样率转换：歌曲采样率与设备混音率不同时转到混音率，整条时间线只有一个输出流，换歌不重建流
+rubato = "5"
+tauri-plugin-clipboard-manager = "2"
+# 主窗口背景图超过最大显示器时缩分辨率。剪贴板插件已经带进来同一个 image（开着 png/bmp），这里只多开导入允许的另外两种格式
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
+
+# Windows 兼容层（src/platform/windows/）专用，其他平台不拉。platform/mod.rs 的测试会检查这两项没有漂回上面
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Com",
+  "Win32_UI_Controls",
+  "Win32_Foundation",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Memory",
+  # 音量合成器会话改名改图标（audio_session.rs）：Core Audio + 进程快照爬父链 + COM 回调实现宏
+  "Win32_Media_Audio",
+  "Win32_System_Diagnostics_ToolHelp",
+  "implement",
+  # 媒体浮层身份（media_identity.rs）：窗口属性存储 + PKEY_AppUserModel_ID 常量
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_Storage_EnhancedStorage",
+  # 系统媒体控件（smtc.rs）：按窗口取 SMTC 的互操作接口、SMTC 本体、封面流、事件与时间类型
+  "Win32_System_WinRT",
+  "Media",
+  "Foundation",
+  "Storage_Streams",
+] }
+# implement 宏展开成 ::windows_core:: 绝对路径，本 crate 得直接依赖它；版本与 windows 0.58 配对
+windows-core = "0.58"
+# 外链解析的资源嗅探（platform/windows/resource_sniffer.rs）：给隐藏 WebView 挂
+# WebResourceRequested，听页面自己发出的请求。版本必须与 tauri 用的那份一致，
+# 否则拿到的 ICoreWebView2 是另一套类型，编译期就对不上
+webview2-com = "0.38"
+# webview2-com 0.38 绑的是 windows-core 0.61，与本项目其余 Windows 代码用的 0.58 不是同一套类型
+# （PCWSTR/PWSTR 各有各的）。全项目升 0.61 要动 thumbbar/audio_session 等一堆有破坏性变更的地方，
+# 不值得；cargo 允许两版并存，资源嗅探这一个文件用 61，其余照旧用 58
+windows-core-61 = { package = "windows-core", version = "0.61" }
+
+[dev-dependencies]
+# 插件验签测试用：测试运行时现生成临时 keypair 签 fixture，私钥不进版本控制
+minisign = "0.9"
+# 平台兼容层的边界测试扫源码树用（platform/mod.rs）
+regex = "1"
+# 只为 #[tokio::test]。放 dev-dependencies 而不是主依赖，
+# 生产构建就不会把 macros 拉进依赖面
+tokio = { version = "1", features = ["macros"] }
+
+[patch.crates-io]
+# 检查 ShellExecuteW 返回值：安装器启动失败返回 Err 而非静默 exit(0)；上游修复后移除本目录与此行
+tauri-plugin-updater = { path = "tauri-plugin-updater-patch" }
+
+# 安装管理器（setup/）与本 crate 同一个 workspace：共用 target 与 Cargo.lock。
+# updater patch 是 path 依赖，放在 workspace 目录内会被自动收成成员，exclude 挡住它，
+# 不然 cargo test --workspace 会把上游那套测试一起跑。裸 cargo test / clippy 仍只跑本 crate
+[workspace]
+members = ["setup"]
+exclude = ["tauri-plugin-updater-patch"]
+resolver = "2"

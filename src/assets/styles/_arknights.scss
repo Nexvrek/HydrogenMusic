@@ -1,0 +1,152 @@
+@use 'variables' as *;
+
+// 方舟工业风角标装饰 mixin：在容器四角添加 L 形线段
+@mixin corner-brackets($size: 12px, $thickness: 2px, $color: $color-text, $offset: 0px) {
+  position: relative;
+
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    width: $size;
+    height: $size;
+    pointer-events: none;
+  }
+
+  &::before {
+    top: $offset;
+    left: $offset;
+    border-top: $thickness solid $color;
+    border-left: $thickness solid $color;
+  }
+
+  &::after {
+    bottom: $offset;
+    right: $offset;
+    border-bottom: $thickness solid $color;
+    border-right: $thickness solid $color;
+  }
+}
+
+// 半色调纹理背景叠加
+@mixin halftone-overlay($opacity: 0.03) {
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: url('../images/halftone.png') repeat;
+    opacity: $opacity;
+    pointer-events: none;
+    z-index: 0;
+  }
+}
+
+// 反色两层结构：底层原色 + 顶层黑底白字盖在上面，靠裁剪区间决定露出多少；文字本身不动，动的只有裁剪线，扫过处像素级黑白切换。HTML 结构：<div class="layer layer-base">...</div><div class="layer layer-mask">...</div>
+// 裁剪谁来驱动分两种：hover-sweep 是纯 CSS 的行内水平扫过，游标式（设置页）由 JS 写公共坐标变量算出裁剪区间，让黑块在行之间平移，两者共用这套层结构
+@mixin sweep-layers($bg: black) {
+  position: relative;
+
+  .layer-base {
+    position: relative;
+  }
+
+  .layer-mask {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: $bg;
+    clip-path: inset(0 100% 0 0);
+    pointer-events: none;
+  }
+}
+
+// Hover 扫过效果：鼠标移入时黑底白字层从左向右揭示，移出逆向收回；用法：在列表项容器上 @include hover-sweep; 然后在 .layer-mask 内写颜色覆盖
+@mixin hover-sweep($duration: 0.2s, $bg: black) {
+  @include sweep-layers($bg);
+
+  .layer-mask {
+    transition: clip-path $duration cubic-bezier(0.3, 0, 0.12, 1);
+  }
+
+  &:hover .layer-mask {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+// 游标式用的两条曲线，两段职责不同不能混用一条：进出场是一次性播完的，用两头慢这条，与行内水平扫保持一致；行间平移会被频繁打断，必须用初速度高的快出缓收，两头慢的曲线每被打断一次就把速度砍回零，打断得越勤平均速度越低，观感就是越切越黏、追不上鼠标
+// 0.2s 这个值与 useSweepCursor 的 SWEEP_MS 是同一个约定，改一处要改两处
+$cursor-sweep: 0.2s cubic-bezier(0.3, 0, 0.12, 1);
+$cursor-glide: 0.35s cubic-bezier(0.1, 1, 0.2, 1);
+// 程序触发的闪烁总时长，与 useSweepCursor 的 FLASH_MS 是同一个约定
+$cursor-flash: 1.2s;
+
+// 游标式 hover：一组行共用一块黑条，行与行之间是平移过去的，只有进出这组行才走水平扫；用法：容器上 @include sweep-cursor-host，行上 @include sweep-cursor-item，脚本那边配 useSweepCursor(容器 ref, 行选择器)
+// 坐标是唯一真源，换算全在样式里：--cursor-top/bottom 是游标在内容坐标系里的区间，--item-top/bottom 是行自己的区间，行的蒙版按两者差值算出本行的局部裁剪区间；行那组由脚本写在各行上，游标那组写在容器上靠继承往下传，别改成只写给游标附近几行（新划进范围的行没拿到过游标值，过渡会从默认的 0px 起步，看着是每行各自闪一下）
+// 游标落在别的行时算出的上下缩进之和超过行高，矩形高度为零，那行就不可见；黑条跨在两行之间时上下各露一截，拼起来是连续的一块，行不必知道自己是不是当前行，加行删行都不用接线
+@mixin sweep-cursor-host {
+  // 收起时黑块贴哪一侧：鼠标从右半边进出就贴右，看着是从离它近的那条竖边长出来又缩回去。切方向时两侧缩进之和恒为 100%、宽度恒为零，中间态看不见，不用为它禁过渡
+  &.cursor-right .layer-mask {
+    --mask-left: 100%;
+    --mask-right: 0px;
+  }
+
+  // 展开：两侧都不裁。与上一条特异性相同，靠写在后面赢
+  &.cursor-live .layer-mask {
+    --mask-left: 0px;
+    --mask-right: 0px;
+  }
+
+  // 进出场期间换用水平扫那条曲线，扫完由 useSweepCursor 摘掉标记交还平移曲线
+  &.cursor-sweep .layer-mask {
+    transition: clip-path $cursor-sweep;
+  }
+
+  // 游标瞬移到新起点的那一下不能有过渡，理由见 useSweepCursor；与上一条特异性相同（入场时两个标记同时在场），靠写在后面赢
+  &.cursor-jump .layer-mask {
+    transition: none;
+  }
+
+  // 程序触发的闪烁：黑块已铺满在目标行上，只靠不透明度淡入淡出两次；挂在所有蒙版上无妨，别的行裁剪高度为零，本来就看不见
+  &.cursor-flash .layer-mask {
+    animation: sweep-cursor-flash $cursor-flash ease-in-out forwards;
+  }
+
+  @keyframes sweep-cursor-flash {
+    0%, 50%, 100% { opacity: 0; }
+    25%, 75% { opacity: 1; }
+  }
+}
+
+@mixin sweep-cursor-item($bg: black) {
+  @include sweep-layers($bg);
+
+  .layer-mask {
+    // 裁剪区间 = 游标区间换算到本行的局部坐标；上缩进为负是这套换算的一部分（游标在本行上方时），别拿 max(0px, ...) 收敛成非负，那会把"黑条正经过本行"的中间态一并压平，滑过去时行根本黑不起来
+    --mask-top: calc(var(--cursor-top, 0px) - var(--item-top, 0px));
+    --mask-bottom: calc(var(--item-bottom, 0px) - var(--cursor-bottom, 0px));
+    // 收起态默认贴左，右边整条裁掉；贴右与展开由容器上的标记覆盖。水平与垂直两维分开控制：进出场只动左右这一维，平移只动游标区间；合成一次过渡的话，进场那一下会一边从左展开一边纵向补齐，黑块斜着长出来
+    --mask-left: 0px;
+    --mask-right: 100%;
+    clip-path: inset(var(--mask-top) var(--mask-right) var(--mask-bottom) var(--mask-left));
+    // 曲线留在这条低特异性规则上，容器的 cursor-sweep 才盖得住它换成水平扫那条
+    transition: clip-path $cursor-glide;
+  }
+
+  // 别拿一个 class 去切换 clip-path 的形态来"跳过远处的行"：这条上面挂着 transition，切换会被当成一次值变化动起来，而空矩形与展开态在水平方向差整整 100%，于是每个刚被划进范围的行都自己做一次水平展开，露出左边一截才消失。
+  // 行数多到这里扛不住时，该做的是减少铺出来的行（虚拟滚动，见播放队列面板），不是换形态
+}
+
+// 工业风分隔线
+@mixin industrial-divider($color: $color-text-muted) {
+  border: none;
+  height: 1px;
+  background: linear-gradient(
+    to right,
+    transparent,
+    $color 20%,
+    $color 80%,
+    transparent
+  );
+}

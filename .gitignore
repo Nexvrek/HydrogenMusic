@@ -1,0 +1,38 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-setup
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Sidecar binaries (pkg 打包产物)
+src-tauri/binaries/
+
+# 内部文档与本地素材：md 一律不进版本控制，README 白名单
+*.md
+!README.md
+.claude-ref/
+.claude/rules/
+*.py
+
+# 本机审查工具的配置，跟着各人的模型与反代走，不属于项目产物
+opencode.json

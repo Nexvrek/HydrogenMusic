@@ -1,0 +1,55 @@
+// HydrogenMusic 设计 Token，基于原版 Hydrogen-Music 明日方舟工业风
+
+// 色板
+$color-primary: #b0d1d9;
+$color-primary-light: rgba(176, 209, 217, 0.9);
+$color-primary-dim: rgba(176, 209, 217, 0.4);
+$color-bg-start: rgba(222, 235, 239, 1);
+$color-bg-main: rgb(255, 255, 255);
+$color-text: rgb(0, 0, 0);
+$color-text-secondary: rgba(0, 0, 0, 0.5);
+$color-text-muted: rgba(0, 0, 0, 0.3);
+$color-accent: #00b4d8;
+$color-shadow: rgba(189, 189, 189, 0.1);
+$color-overlay: rgba(0, 0, 0, 0.1);
+
+// 字体
+$font-cn-heavy: 'SourceHanSansCN-Heavy', sans-serif;
+$font-cn-bold: 'SourceHanSansCN-Bold', sans-serif;
+$font-en-title: 'Bender-Bold', sans-serif;
+$font-en-geo: 'Geometos', sans-serif;
+$font-en-gilroy: 'Gilroy-ExtraBold', sans-serif;
+$font-body: 'SourceHanSansCN-Bold', -apple-system, BlinkMacSystemFont, sans-serif;
+
+// 尺寸
+$titlebar-height: 35px;
+$widget-height: 65px;
+$widget-width: 680px;
+$widget-bottom: 35px;
+$content-bottom-offset: 78px;
+$window-min-width: 1024px;
+$window-min-height: 672px;
+// 滚动条那条道的宽度：ScrollArea 用它同时定轨道宽度与内容的 padding-right；放在这里是因为使用点不止组件自己，内容想铺满整个可交互区域时得拿它把那段 padding 抵消回来，两边写死不同的数就会差出一条缝
+$scroll-track-width: 20px;
+
+// 动画
+$ease-out-smooth: cubic-bezier(0.14, 0.91, 0.58, 1);
+$transition-fast: 0.1s;
+$transition-normal: 0.3s;
+$transition-slow: 0.5s;
+
+// 层级
+// 两套，前缀不同，不可互相比较，它们不在同一个层叠上下文里：#app 是 position: fixed，而 fixed 元素无条件创建层叠上下文；.main-window 又有 opacity 启动动画，终态 transform: scale(1) 不是 none、forwards 让它永久生效，是第二层。所以主窗口内部所有 z-index 都被关在里面，对外只以 #app 整体（auto）参与根上下文排序。任何 Teleport 到 body 的浮层只要 z-index 为正，就压过主窗口里的一切，主窗口里写 9000 也没用，两者根本不在一个比较域。
+
+// 主窗口内部层序：只在 .main-window 内部有意义，出不去
+$z-shell-fullscreen-player: 10;
+$z-shell-chrome: 20; // 标题栏与小组件条，压在全屏播放器之上
+$z-shell-online-mv: 30; // 在线 MV 盖住窗口全部内容
+
+// body 层全局浮层：只有组件内部 Teleport to body 之后才生效，用了这套变量却没有 Teleport 那个值出不了主窗口就是没写；想加新的一级之前先回答它和现有六级里哪个语义相同，绝大多数情况能归进去
+$z-float-menu: 100; // 轻量菜单：点别处就消失，不阻断背景
+$z-float-panel: 200; // 模态面板：有遮罩、阻断背景、可关闭
+$z-float-progress: 300; // 不可关闭的进度模态：完成前没有任何关闭途径
+$z-float-dialog: 400; // 确认框：需要用户决策才能继续，可以开在面板之上
+$z-float-toast: 500; // 全局通知：与任何 UI 状态解耦，随时可能出现
+$z-float-critical: 600; // 最高优先：安全/完整性相关，必须被看见
