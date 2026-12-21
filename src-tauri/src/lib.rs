@@ -449,12 +449,17 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
-            // 退出时停掉播放引擎（输出流与解码线程），再让平台层正规释放它的系统资源（COM 对象等）
-            if let tauri::RunEvent::Exit = event {
-                if let Some(engine) = app_handle.try_state::<audio::commands::AudioEngine>() {
-                    engine.shutdown();
+            match event {
+                // 事件循环就绪：平台层要赶在首条消息派发前装好窗口过程（任务栏缩略图按钮等）
+                tauri::RunEvent::Ready => platform::on_event_loop_ready(),
+                // 退出时停掉播放引擎（输出流与解码线程），再让平台层正规释放它的系统资源（COM 对象等）
+                tauri::RunEvent::Exit => {
+                    if let Some(engine) = app_handle.try_state::<audio::commands::AudioEngine>() {
+                        engine.shutdown();
+                    }
+                    platform::shutdown();
                 }
-                platform::shutdown();
+                _ => {}
             }
         });
 }

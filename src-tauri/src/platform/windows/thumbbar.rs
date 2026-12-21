@@ -7,7 +7,7 @@
 // 事件转发线程：持有 AppHandle，从 channel 收按钮动作后执行 app.emit。WndProc：只做常数时间、不可阻塞的事，解码 wParam + try_send + 立即返回。
 //    禁止在 WndProc 里做 I/O/锁/emit，会引发消息泵风暴。
 //
-// 初始化时序：按钮创建在 setup 时立即发 Create（窗口已 show，任务栏按钮通常已就绪），失败就短间隔重试，不用固定 1.5s 延时赌时机。explorer 重启靠 TaskbarButtonCreated 消息触发重新 Create，只注册消息不处理的话按钮不会恢复。WndProc 替换仍保留 3s 延时：tao 事件循环启动时会覆盖 setup 阶段替换的 WndProc（实测约束），且收到 TaskbarButtonCreated 的前提是 WndProc 已装上，没法事件驱动自举。
+// 初始化时序：任务栏按钮还没建出来时调 AddButtons 可能返回成功却被丢掉，之后按钮一直不出现；可靠的创建时机是 explorer 发来的 TaskbarButtonCreated，消息到了说明按钮已经存在。为了接住它，窗口 show 之前（prepare_main_window）就装上 WndProc，事件循环就绪（RunEvent::Ready）再装一次防 tao 覆盖；setup 阶段若消息先于 COM 线程就绪，先记 pending，线程起来后补发。3s 后再装一次窗口过程兜底，若那之前没收到过 TaskbarButtonCreated 就主动 Create 一次。explorer 重启后的重建也走同一条消息。
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -15,13 +15,19 @@ use windows::Win32::UI::Controls::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::OnceLock;
 
 use crate::{dbg_log, err_log};
 
 static ORIGINAL_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+// 主窗口句柄：install_wndproc 时记下，事件循环就绪后按它装 WndProc
+static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+// 是否收到过 TaskbarButtonCreated：收到说明按钮已经建好，3s 兜底那趟不必再主动 Create
+static SEEN_TASKBAR_CREATED: AtomicBool = AtomicBool::new(false);
+// 窗口 show 到 COM 线程 ready 之间收到的 TaskbarButtonCreated 先记这里，线程起来后补发 Create
+static PENDING_CREATE: AtomicBool = AtomicBool::new(false);
 // RegisterWindowMessage("TaskbarButtonCreated") 的消息值，WndProc 里比对用
 static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
 // 发往 COM owner 线程 / 事件转发线程的通道（WndProc 只允许 try_send）
@@ -43,8 +49,8 @@ pub enum ThumbbarAction {
 }
 
 enum ComMsg {
-    /// （重新）创建缩略图按钮：初始 setup 与 explorer 重启后都走这条
-    Create,
+    /// （重新）创建缩略图按钮：初始 setup 与 explorer 重启后都走这条，from 只用于日志定位触发来源
+    Create { from: &'static str },
     UpdatePlayState { playing: bool, can_play: bool },
     /// 携带 ack 发送端：owner 线程完成 COM 释放后回执，shutdown() 以此确认清理真正做完
     Shutdown(SyncSender<()>),
@@ -242,11 +248,16 @@ unsafe extern "system" fn custom_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
         }
     }
 
-    // explorer 重启后任务栏按钮重建，需要重新挂缩略图按钮
+    // explorer 重启后任务栏按钮重建，需要重新挂缩略图按钮；首次创建也等这条消息，按钮存在时 AddButtons 才作数
     let taskbar_created = TASKBAR_CREATED_MSG.load(Ordering::Relaxed);
     if taskbar_created != 0 && msg == taskbar_created {
-        if let Some(tx) = COM_TX.get() {
-            let _ = tx.try_send(ComMsg::Create);
+        SEEN_TASKBAR_CREATED.store(true, Ordering::Release);
+        match COM_TX.get() {
+            Some(tx) => {
+                let _ = tx.try_send(ComMsg::Create { from: "taskbar-created" });
+            }
+            // 消息比 setup_thumbbar 还早到（show 到事件循环启动之间）：先记下，COM 线程起来后补发
+            None => PENDING_CREATE.store(true, Ordering::Release),
         }
         // 不吃掉消息，继续交给原 WndProc
     }
@@ -259,8 +270,9 @@ unsafe extern "system" fn custom_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
     }
 }
 
-// 解除 UIPI 过滤 + 延迟替换 WndProc（tao 事件循环启动后才能替换，3s 为实测约束）
-pub fn install_wndproc(hwnd: isize) {
+// show 之前调用（prepare_main_window）：解除 UIPI 过滤、登记 TaskbarButtonCreated 消息值并立即装上 WndProc，把 show 到事件循环就绪之间被泵出去的 TaskbarButtonCreated 也接住。3s 线程兜底重装（tao 事件循环启动时会覆盖 setup 阶段装的窗口过程）
+pub fn prepare_window(hwnd: isize) {
+    MAIN_HWND.store(hwnd, Ordering::Relaxed);
     unsafe {
         let hwnd_w: HWND = std::mem::transmute(hwnd);
 
@@ -272,19 +284,46 @@ pub fn install_wndproc(hwnd: isize) {
             let _ = ChangeWindowMessageFilterEx(hwnd_w, taskbar_created, MSGFLT_ALLOW, None);
         }
     }
+    let hwnd_w: HWND = unsafe { std::mem::transmute(hwnd) };
+    replace_wndproc(hwnd_w);
 
     std::thread::spawn(move || {
-        // 等 tao 事件循环稳定后替换 WndProc
+        // tao 事件循环启动后若又把 WndProc 覆盖回去，这里补装；那之前没收到 TaskbarButtonCreated 就主动建一次按钮
         std::thread::sleep(std::time::Duration::from_millis(3000));
-        unsafe {
-            let hwnd_w: HWND = std::mem::transmute(hwnd);
-            let original = SetWindowLongPtrW(hwnd_w, GWLP_WNDPROC, custom_wndproc as *const () as isize);
-            ORIGINAL_WNDPROC.store(original, Ordering::Relaxed);
+        let hwnd_w: HWND = unsafe { std::mem::transmute(hwnd) };
+        replace_wndproc(hwnd_w);
+        if !SEEN_TASKBAR_CREATED.load(Ordering::Acquire) {
+            if let Some(tx) = COM_TX.get() {
+                let _ = tx.try_send(ComMsg::Create { from: "3s-fallback" });
+            }
         }
     });
 }
 
-/// 启动 COM owner 线程与事件转发线程，并立即请求创建按钮
+/// 事件循环就绪（RunEvent::Ready）：此时 tao 已经初始化完窗口过程，且还没开始派发消息。赶在第一条 TaskbarButtonCreated 之前装上 WndProc，按钮创建就不再依赖 explorer 谁快谁慢
+pub fn on_event_loop_ready() {
+    let raw = MAIN_HWND.load(Ordering::Relaxed);
+    if raw != 0 {
+        let hwnd: HWND = unsafe { std::mem::transmute(raw) };
+        replace_wndproc(hwnd);
+    }
+}
+
+// 换成 custom_wndproc 并记录真正的原窗口过程。重复调用安全：已经是我们自己时直接返回，免得把 ORIGINAL_WNDPROC 记成 custom_wndproc 自己，旧窗过程里再回调就无限递归
+fn replace_wndproc(hwnd: HWND) {
+    unsafe {
+        let current = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+        if current == custom_wndproc as *const () as isize {
+            return;
+        }
+        let original = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, custom_wndproc as *const () as isize);
+        if original != 0 && original != custom_wndproc as *const () as isize {
+            ORIGINAL_WNDPROC.store(original, Ordering::Relaxed);
+        }
+    }
+}
+
+/// 启动 COM owner 线程与事件转发线程。按钮创建不在这里发起：等 explorer 的 TaskbarButtonCreated 消息到了再建
 pub fn setup_thumbbar(hwnd: isize, app_handle: tauri::AppHandle) {
     // 事件转发线程：唯一持有 AppHandle 的地方，收动作发前端事件
     let (event_tx, event_rx) = sync_channel::<ThumbbarAction>(16);
@@ -309,10 +348,11 @@ pub fn setup_thumbbar(hwnd: isize, app_handle: tauri::AppHandle) {
     if COM_TX.set(com_tx.clone()).is_err() {
         return;
     }
+    // show 之后、线程起来之前如果已经收到过 TaskbarButtonCreated，这里补发创建
+    if PENDING_CREATE.swap(false, Ordering::AcqRel) {
+        let _ = com_tx.try_send(ComMsg::Create { from: "taskbar-created-pending" });
+    }
     std::thread::spawn(move || com_thread_main(hwnd, com_rx));
-
-    // 窗口已 show，立即尝试创建（失败由 COM 线程内部短间隔重试，无固定延时）
-    let _ = com_tx.try_send(ComMsg::Create);
 }
 
 /// 根据播放状态切换播放/暂停图标（任意线程可调，实际操作转发给 COM owner 线程）
@@ -353,13 +393,13 @@ fn com_thread_main(hwnd_raw: isize, rx: Receiver<ComMsg>) {
 
     while let Ok(msg) = rx.recv() {
         match msg {
-            ComMsg::Create => {
+            ComMsg::Create { from } => {
                 // 任务栏按钮可能尚未就绪（启动极早期），短间隔重试，不靠 1.5s 固定延时赌时机
                 let mut created = false;
                 for attempt in 0..20 {
                     if try_create_buttons(hwnd, &mut taskbar, &mut himl) {
                         created = true;
-                        dbg_log!("[thumbbar] buttons created (attempt {})", attempt + 1);
+                        dbg_log!("[thumbbar] buttons created (attempt {}, from {})", attempt + 1, from);
                         break;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(250));

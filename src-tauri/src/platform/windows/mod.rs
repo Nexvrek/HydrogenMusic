@@ -12,6 +12,7 @@ mod webview;
 
 pub use resource_sniffer::{attach as attach_resource_sniffer, CookieInjection, SniffSink};
 pub use single_instance::claim_single_instance;
+pub use thumbbar::on_event_loop_ready;
 pub use smtc::update as update_media_controls;
 /// 现有函数名沿用，契约名在这里对上
 pub use thumbbar::update_play_state as update_thumbbar_play_state;
@@ -24,7 +25,7 @@ pub const NEEDS_FRAME_PUMP: bool = true;
 pub fn attach_main_window(window: &WebviewWindow, app: &AppHandle) {
     let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
     if hwnd != 0 {
-        thumbbar::install_wndproc(hwnd);
+        // 窗口过程在 prepare_main_window 里已提前装好，这里只起缩略图按钮的 COM 线程
         thumbbar::setup_thumbbar(hwnd, app.clone());
         // 只起线程；SMTC 等前端第一次推状态时才建，建之前不在系统里出现
         smtc::setup(hwnd, app.clone(), app.config().identifier.clone());

@@ -17,6 +17,8 @@ pub fn prepare_main_window(window: &WebviewWindow) {
     use windows::Win32::UI::WindowsAndMessaging::*;
     let raw_hwnd = window.hwnd().expect("failed to get hwnd");
     let hwnd = HWND(raw_hwnd.0);
+    // 任务栏缩略图按钮的窗口过程要在 show 之前装上，才能接住最早那条 TaskbarButtonCreated
+    super::thumbbar::prepare_window(raw_hwnd.0 as isize);
     unsafe {
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(

@@ -14,7 +14,7 @@ compile_error!(
 
 pub use sys::{
     attach_main_window, attach_resource_sniffer, claim_single_instance, configure_webview_env,
-    prepare_main_window, shutdown, CookieInjection, SniffSink,
+    on_event_loop_ready, prepare_main_window, shutdown, CookieInjection, SniffSink,
 };
 use sys::update_media_controls as sys_update_media_controls;
 #[cfg(test)]
