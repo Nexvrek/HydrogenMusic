@@ -2,7 +2,8 @@
 // 主窗口、大播放器、小组件条、悬浮播放器投影都读这一份，图片文件名只在这里解析一次，不在每个使用点各发一次 resolve_background_image。
 // 悬浮播放器那边不 import 这里（它的 realm 没有 settingsStore），拿的是投影过去的结果
 import { computed, effectScope, ref, watch, type ComputedRef } from 'vue'
-import { invoke, convertFileSrc } from '@tauri-apps/api/core'
+import { convertFileSrc } from '@tauri-apps/api/core'
+import { resolveBackgroundImage } from '@/services/tauriCommands'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { buildBackgroundSpec, type BackgroundSpec } from '@/utils/appBackground'
 import { errorFileLog } from '@/utils/debug'
@@ -31,7 +32,7 @@ function createSpec(): ComputedRef<BackgroundSpec> {
       return
     }
     try {
-      const path = await invoke<string | null>('resolve_background_image', { name })
+      const path = await resolveBackgroundImage(name)
       if (gen !== imageGen) return
       imageUrl.value = path === null ? null : convertFileSrc(path)
     } catch (e) {

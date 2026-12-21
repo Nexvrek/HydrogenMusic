@@ -29,6 +29,7 @@ use download_credentials::{
     delete_download_credential, list_download_credentials, set_download_credential,
 };
 use commands::library::{get_cover_art, get_track_metadata, scan_music_directory};
+use commands::media::get_media_extensions;
 use commands::mv_verify::{
     mv_video_digest, mv_video_digest_cancel, mv_video_is_verified, mv_video_mark_verified,
     MvDigestTasks, MvVerifyCache,
@@ -153,6 +154,7 @@ pub fn run() {
             scan_music_directory,
             get_track_metadata,
             get_cover_art,
+            get_media_extensions,
             read_lyric_files,
             read_managed_lyric_bundle,
             import_managed_lyric,
@@ -371,8 +373,12 @@ pub fn run() {
             let _ = window.show();
 
             // 系统托盘：不挂原生 Menu，右键弹自绘菜单窗（overlay tray-menu）。左键单击显示主窗口，右键 toggle 菜单；菜单窗建窗含 WebView，必须 spawn 出事件回调
+            let Some(icon) = app.default_window_icon().cloned() else {
+                crate::err_log!("[tray] 主窗口图标缺失，无法创建托盘");
+                return Err("主窗口未配置图标，无法创建托盘".into());
+            };
             TrayIconBuilder::new()
-                .icon(app.default_window_icon().unwrap().clone())
+                .icon(icon)
                 .tooltip("HydrogenMusic")
                 .on_tray_icon_event(|tray, event| {
                     if let tauri::tray::TrayIconEvent::Click {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
-import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listenTauri, type UnlistenFn } from '@/services/tauriEvents'
 import { THUMBBAR_EVENTS } from '@/platform/useThumbbarEvents'
 import TrackCollectionPanel from '@/components/shared/TrackCollectionPanel.vue'
 import { useDownloadStore } from '@/stores/downloadStore'
@@ -167,7 +167,7 @@ onMounted(() => {
   window.addEventListener('resize', closeWeakMenu)
   window.addEventListener('blur', closeWeakMenu)
   for (const event of THUMBBAR_EVENTS) {
-    void listen(event, closeWeakMenu).then(unlisten => {
+    void listenTauri(event, closeWeakMenu).then(unlisten => {
       if (commandListenerActive) commandUnlistens.push(unlisten)
       else unlisten()
     })

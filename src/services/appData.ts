@@ -1,4 +1,8 @@
-import { invoke } from '@tauri-apps/api/core'
+import {
+  backupAppData as backupAppDataCommand,
+  getAppData,
+  saveAppData as saveAppDataCommand,
+} from '@/services/tauriCommands'
 
 // data/ 分区用户数据读写封装（Rust 侧 commands/appdata.rs）
 // name 只允许小写字母+下划线；内容 schema 由各调用方自定义
@@ -22,7 +26,7 @@ export type AppDataLoad<T> =
 
 export async function loadAppData<T>(name: string): Promise<AppDataLoad<T>> {
   try {
-    return await invoke<AppDataLoad<T>>('get_app_data', { name })
+    return await getAppData<AppDataLoad<T>>(name)
   } catch (e) {
     // command 层异常（名称校验失败/IPC 故障）同样视为不可用，不折叠成"没有数据"
     console.error(`读取用户数据 ${name} 失败:`, e)
@@ -37,7 +41,7 @@ export async function loadAppData<T>(name: string): Promise<AppDataLoad<T>> {
  */
 export async function backupAppData(name: string, label: string): Promise<string | null> {
   try {
-    return await invoke<string>('backup_app_data', { name, label })
+    return await backupAppDataCommand(name, label)
   } catch (e) {
     console.error(`备份用户数据 ${name} 失败:`, e)
     return null
@@ -52,7 +56,7 @@ export function saveAppData(name: string, data: unknown): Promise<boolean> {
   const prev = saveChains.get(name) ?? Promise.resolve()
   const next = prev.then(async () => {
     try {
-      await invoke('save_app_data', { name, data })
+      await saveAppDataCommand(name, data)
       return true
     } catch (e) {
       console.error(`保存用户数据 ${name} 失败:`, e)

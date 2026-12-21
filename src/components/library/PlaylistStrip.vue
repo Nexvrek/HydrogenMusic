@@ -3,6 +3,7 @@
 // 音乐库选择器同一时刻只有一个 active，进歌单视图后一级 Tab 全部让位，active 由选中 chip 承载（黑底白字 + 底缘黄条）；hover 是 25% 透明黑、字色不变，选中样式压过 hover。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { open } from '@tauri-apps/plugin-dialog'
+import { dialogExtensions } from '@/services/mediaExtensions'
 import ActionConfirmDialog from '@/components/shared/ActionConfirmDialog.vue'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { usePlayerStore } from '@/stores/playerStore'
@@ -190,10 +191,12 @@ function confirmRemovePlaylist() {
 
 // 自定义封面：选图存原始路径（显示由 coverOf 转 asset URL），取消选择不落改动
 async function pickCover(record: PlaylistRecord) {
+  const extensions = await dialogExtensions('image')
+  if (!extensions) return
   const selected = await open({
     multiple: false,
     title: '选择封面',
-    filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
+    filters: [{ name: '图片', extensions }],
   })
   if (!selected) return
   playlist.setCover(record.id, selected as string)
@@ -573,6 +576,7 @@ function lockLeaveSize(el: Element) {
       :message="`将删除歌单「${pendingRemove?.name ?? ''}」（${pendingRemove?.keys.length ?? 0} 首）`"
       note="仅删除这个歌单集合，歌曲本身仍在音乐库与其他歌单中；正在播放的队列不受影响"
       confirm-label="删除"
+      confirm-danger
       cancel-label="取消"
       code="LIB / 03"
       @confirm="confirmRemovePlaylist"

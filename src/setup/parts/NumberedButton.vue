@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// 动作栏的编号按钮：01 取消 / 02 确认 那套。kind 决定强调色：neutral 中性黑白，confirm 黄色主确认，cancel/danger 红色取消与破坏性操作
+// 动作栏的编号按钮：01 取消 / 02 确认 那套。kind 决定强调色：neutral 中性黑白，confirm 黄色主确认，danger 红色破坏性操作
 defineProps<{
   index: string
   label: string
-  kind?: 'neutral' | 'cancel' | 'confirm' | 'danger'
+  kind?: 'neutral' | 'confirm' | 'danger'
   disabled?: boolean
 }>()
 
@@ -63,7 +63,6 @@ defineEmits<{ click: [] }>()
   }
 }
 
-.cancel,
 .danger {
   color: #ff5a48;
 

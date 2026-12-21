@@ -3,7 +3,7 @@ use lofty::prelude::*;
 use lofty::probe::Probe;
 use super::models::TrackMeta;
 
-const AUDIO_EXTENSIONS: &[&str] = &[
+pub(crate) const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "wav", "m4a", "ogg", "opus",
     "aac", "aiff", "wma", "ape", "webm",
 ];

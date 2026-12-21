@@ -8,8 +8,21 @@
 // 每次 play 分配一个新的 playbackId，引擎只认不发明。预排的无缝下一首也提前占一个 id，越过拼接点时引擎报 advanced，这边把当前换成它。
 // 进度在前台按 rAF 用墙钟插值（引擎约每 100 毫秒报一次位置），后台 rAF 停了就只靠引擎的推送。
 import { ref, shallowRef, computed, watch } from 'vue'
-import { invoke, type InvokeArgs } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import {
+  audioArmNext,
+  audioDropPrepared,
+  audioPause,
+  audioPlay,
+  audioPrepare,
+  audioReleaseFile,
+  audioReleasePrepared,
+  audioResume,
+  audioSeek,
+  audioSetFade,
+  audioSetVolume,
+  audioStop,
+} from '@/services/tauriCommands'
+import { AUDIO_EVENT, listenTauri } from '@/services/tauriEvents'
 import type { AudioSource } from '@/types/audioSource'
 import { DEFAULT_PRELOAD_SECONDS } from '@/utils/playbackPreload'
 import { debugFileLog, errorFileLog } from '@/utils/debug'
@@ -145,10 +158,10 @@ declare global {
   }
 }
 
-function send(cmd: string, args: InvokeArgs, onFail?: () => void) {
-  // 失败的接住要挂在最外层：invoke 同步抛出的话异常出现在 then 的回调里，只接 invoke 返回的 Promise 接不住，这条链就一直是 rejected，之后的每一条命令都被跳过，播放从此静默失灵
+function send(run: () => Promise<void>, cmd: string, onFail?: () => void) {
+  // 失败的接住要挂在最外层：run 同步抛出的话异常出现在 then 的回调里，只接它返回的 Promise 接不住，这条链就一直是 rejected，之后的每一条命令都被跳过，播放从此静默失灵
   chain = chain
-    .then(() => invoke(cmd, args))
+    .then(run)
     .then(
       () => undefined,
       (error: unknown) => {
@@ -159,8 +172,8 @@ function send(cmd: string, args: InvokeArgs, onFail?: () => void) {
 }
 
 /** 要回执的命令（预载、释放文件）：排在已经发出的命令后面发，但后面的命令不等它，预载可能要好几秒 */
-function request<T>(cmd: string, args: InvokeArgs): Promise<T> {
-  return chain.then(() => invoke<T>(cmd, args))
+function request<T>(run: () => Promise<T>): Promise<T> {
+  return chain.then(run)
 }
 
 function ensureBridge() {
@@ -171,7 +184,7 @@ function ensureBridge() {
   w?.__audio_event_unlisten?.()
   const gen = w ? (w.__audio_event_gen = (w.__audio_event_gen ?? 0) + 1) : 0
   // 包一层再调 listen：它同步抛出的话也落进下面的失败分支，链照样是好的
-  chain = Promise.resolve().then(() => listen<AudioEngineEvent>('audio:event', event => route(event.payload))).then(
+  chain = Promise.resolve().then(() => listenTauri<AudioEngineEvent>(AUDIO_EVENT, event => route(event.payload))).then(
     unlisten => {
       if (!w) return
       if (w.__audio_event_gen !== gen) {
@@ -185,7 +198,7 @@ function ensureBridge() {
     },
   )
   // 引擎默认满音量，这边默认 0.8，一启动就对齐。之后直接写 volume ref（不经 setVolume）也会下发
-  watch(volume, value => send('audio_set_volume', { volume: value }), { immediate: true })
+  watch(volume, value => send(() => audioSetVolume(value), 'audio_set_volume'), { immediate: true })
   watch(playing, on => (on ? startTicker() : stopTicker()))
 }
 
@@ -407,7 +420,7 @@ function onAdvanced(from: number, to: number, nextDuration: number | null, nextS
   // 拼接那一瞬用户按了暂停：命令是发给上一首的，引擎已经换到这首、按 id 丢了。补发给这首，当场停
   if (p.intentPaused) {
     playing.value = false
-    send('audio_pause', { playbackId: to, user: false })
+    send(() => audioPause(to, false), 'audio_pause')
   } else {
     playing.value = true
   }
@@ -446,7 +459,7 @@ export function useAudioPlayer() {
     // 进度不动：会话恢复时 playerStore 先摆好了显示值
     setSample(progress.value, false)
     void debugFileLog('audio', 'load-start', { kind: source.kind, startAt, autoStart: options.autoStart })
-    send('audio_play', { playbackId: id, source, startAt, autoStart: options.autoStart }, () => {
+    send(() => audioPlay(id, source, startAt, options.autoStart), 'audio_play', () => {
       // 命令没送到引擎（引擎线程没了这类）：当成这次加载失败
       const p = current.value
       if (p?.id !== id) return
@@ -467,7 +480,7 @@ export function useAudioPlayer() {
     buffering.value = false
     p.intentPaused = true
     landIfReady(p)
-    send('audio_pause', { playbackId: p.id, user: false })
+    send(() => audioPause(p.id, false), 'audio_pause')
   }
 
   /**
@@ -485,7 +498,7 @@ export function useAudioPlayer() {
     buffering.value = false
     p.intentPaused = true
     landIfReady(p)
-    send('audio_pause', { playbackId: p.id, user: true })
+    send(() => audioPause(p.id, true), 'audio_pause')
   }
 
   /** 继续播放。暂停淡出到一半就撤回淡出、停在结尾就从头放、已经在响不重复，这些由引擎判 */
@@ -497,7 +510,7 @@ export function useAudioPlayer() {
     p.intentPaused = false
     // 出过声的直接显示播放；还没出过声的等 started，那时才真的有声音
     if (p.sounded) playing.value = true
-    send('audio_resume', { playbackId: p.id })
+    send(() => audioResume(p.id), 'audio_resume')
   }
 
   /**
@@ -516,7 +529,7 @@ export function useAudioPlayer() {
       p.intentPaused = false
       if (p.sounded) playing.value = true
     }
-    send('audio_seek', { playbackId: p.id, time, resume: resumePlayback })
+    send(() => audioSeek(p.id, time, resumePlayback), 'audio_seek')
   }
 
   function setVolume(v: number) {
@@ -525,7 +538,7 @@ export function useAudioPlayer() {
 
   /** 淡入淡出开关，playerStore 按设置同步。关掉时引擎把正在走的渐变当场走到头 */
   function setFadeEnabled(enabled: boolean) {
-    send('audio_set_fade', { enabled })
+    send(() => audioSetFade(enabled), 'audio_set_fade')
   }
 
   /**
@@ -533,7 +546,7 @@ export function useAudioPlayer() {
    * 其余调用点一律立刻断（默认）：删文件前的释放必须当场放掉句柄，清空队列、出错收尾也没有"淡出"这回事。立刻断的同时连还在淡出的上一首一并掐掉
    */
   function stop(mode: 'cut' | 'fade-out' = 'cut') {
-    send('audio_stop', { fade: mode === 'fade-out' })
+    send(() => audioStop(mode === 'fade-out'), 'audio_stop')
     clearPlayback()
   }
 
@@ -553,7 +566,7 @@ export function useAudioPlayer() {
    * bitrate 是每秒比特数（插件给的 br），不知道就 null。order 是这首在预载带里的位置（0 是下一首、1 是上一首，往后按距离），网络歌在引擎里的下载优先级按它排：当前这首先下完，余下的带宽按位置分。就绪时为 true；失败、被释放、就绪前被接管时为 false
    */
   function prepareStandby(source: AudioSource, bitrate: number | null, order: number): Promise<boolean> {
-    return request<boolean>('audio_prepare', { source, seconds: DEFAULT_PRELOAD_SECONDS, bitrate, order }).catch((error: unknown) => {
+    return request<boolean>(() => audioPrepare(source, DEFAULT_PRELOAD_SECONDS, bitrate, order)).catch((error: unknown) => {
       void errorFileLog('audio', 'prepare-failed', { error: String(error) })
       return false
     })
@@ -561,12 +574,12 @@ export function useAudioPlayer() {
 
   /** 只留 keep 里的预载（键是本地路径或网络地址，值是它在预载带里的新位置），其余放掉，留下的按新位置重排下载优先级。预载范围移动、开关关掉时调 */
   function releaseStandbys(keep: ReadonlyMap<string, number>) {
-    send('audio_release_prepared', { keep: [...keep].map(([key, order]) => ({ key, order })) })
+    send(() => audioReleasePrepared([...keep].map(([key, order]) => ({ key, order }))), 'audio_release_prepared')
   }
 
   /** 单独放掉一份预载 */
   function dropStandby(key: string) {
-    send('audio_drop_prepared', { key })
+    send(() => audioDropPrepared(key), 'audio_drop_prepared')
   }
 
   /**
@@ -575,7 +588,7 @@ export function useAudioPlayer() {
    */
   async function releaseFile(path: string): Promise<void> {
     try {
-      await request<void>('audio_release_file', { path })
+      await request<void>(() => audioReleaseFile(path))
     } catch (error) {
       void errorFileLog('audio', 'release-file-failed', { error: String(error) })
     }
@@ -585,12 +598,12 @@ export function useAudioPlayer() {
   function armNext(next: ArmedNext | null) {
     if (!current.value) return
     if (next === null) {
-      send('audio_arm_next', { next: null })
+      send(() => audioArmNext(null), 'audio_arm_next')
       return
     }
     const id = ++nextId
     armed.set(id, next)
-    send('audio_arm_next', { next: { playbackId: id, source: next.source } })
+    send(() => audioArmNext({ playbackId: id, source: next.source }), 'audio_arm_next')
     void debugFileLog('audio', 'arm-next', { kind: next.source.kind })
   }
 

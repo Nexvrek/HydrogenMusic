@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
-import { emitTo } from '@tauri-apps/api/event'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
+import { frontendErrorLog, setPlayerWindowMode } from '@/overlay/commands'
+import { emitToWindow, listenWindow } from '@/services/tauriEvents'
 import MusicWidgetSurface, { type MusicWidgetPlayMode } from '@/components/player/MusicWidgetSurface.vue'
 import { acceptsAuxEnvelope, AUX_EVENTS, type AuxActionMessage, type AuxEnvelope, type MiniPlayerProjection } from '@/overlay/protocol'
 import AppBackground from '@/components/layout/AppBackground.vue'
@@ -27,7 +27,7 @@ const background = computed(() => projection.value?.background ?? DEFAULT_BACKGR
 const position = computed(() => seekPreview.value ?? projection.value?.position ?? 0)
 
 function logError(message: string) {
-  void invoke('frontend_error_log', { message: `[mini-player] ${message}` })
+  void frontendErrorLog(`[mini-player] ${message}`)
 }
 function applyEnvelope(message: AuxEnvelope<MiniPlayerProjection>) {
   if (!acceptsAuxEnvelope(lastSeqBySource, message)) return
@@ -37,7 +37,7 @@ function applyEnvelope(message: AuxEnvelope<MiniPlayerProjection>) {
 }
 function sendAction(message: AuxActionMessage) {
   actionSeq = Math.max(actionSeq + 1, Date.now() * 1000)
-  void emitTo('main', AUX_EVENTS.action, { source: appWindow.label, seq: actionSeq, payload: message } satisfies AuxEnvelope<AuxActionMessage>).catch((error: unknown) => {
+  void emitToWindow('main', AUX_EVENTS.action, { source: appWindow.label, seq: actionSeq, payload: message } satisfies AuxEnvelope<AuxActionMessage>).catch((error: unknown) => {
     syncFailed.value = true
     logError(`action-failed action=${message.action} error=${String(error)}`)
   })
@@ -64,7 +64,7 @@ async function restoreMain() {
   restorePending.value = true
   restoreFailed.value = false
   try {
-    await invoke('set_player_window_mode', { mode: 'main' })
+    await setPlayerWindowMode('main')
   } catch (error) {
     restoreFailed.value = true
     logError(`restore-failed error=${String(error)}`)
@@ -85,9 +85,9 @@ function resize(direction: 'West' | 'East', event: PointerEvent) {
 
 onMounted(async () => {
   const results = await Promise.allSettled([
-    appWindow.listen<AuxEnvelope<MiniPlayerProjection>>(AUX_EVENTS.bootstrap, event => applyEnvelope(event.payload)),
-    appWindow.listen<AuxEnvelope<MiniPlayerProjection>>(AUX_EVENTS.state, event => applyEnvelope(event.payload)),
-    appWindow.listen(AUX_EVENTS.shown, () => { void emitTo('main', AUX_EVENTS.ready, { role: 'miniPlayer' }) }),
+    listenWindow<AuxEnvelope<MiniPlayerProjection>>(AUX_EVENTS.bootstrap, event => applyEnvelope(event.payload)),
+    listenWindow<AuxEnvelope<MiniPlayerProjection>>(AUX_EVENTS.state, event => applyEnvelope(event.payload)),
+    listenWindow(AUX_EVENTS.shown, () => { void emitToWindow('main', AUX_EVENTS.ready, { role: 'miniPlayer' }) }),
   ])
   const granted = results.filter((result): result is PromiseFulfilledResult<() => void> => result.status === 'fulfilled').map(result => result.value)
   if (disposed || results.some(result => result.status === 'rejected')) {
@@ -107,7 +107,7 @@ onMounted(async () => {
       return
     }
     attempts += 1
-    void emitTo('main', AUX_EVENTS.ready, { role: 'miniPlayer' }).catch((error: unknown) => {
+    void emitToWindow('main', AUX_EVENTS.ready, { role: 'miniPlayer' }).catch((error: unknown) => {
       syncFailed.value = true
       logError(`ready-failed attempt=${attempts} error=${String(error)}`)
     })

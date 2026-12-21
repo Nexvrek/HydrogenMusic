@@ -1,7 +1,13 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import {
+  cancelUpdate,
+  checkForUpdates,
+  getEmergencyNotice,
+  getUpdateStatus,
+  restartForUpdate,
+} from '@/services/tauriCommands'
+import { listenTauri, UPDATE_STATUS_CHANGED_EVENT } from '@/services/tauriEvents'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useNoticeStore } from '@/stores/noticeStore'
 import { errorFileLog } from '@/utils/debug'
@@ -157,7 +163,7 @@ export const useUpdaterStore = defineStore('updater', () => {
   async function checkNow(manual = true) {
     clearTimer()
     try {
-      const result = await invoke<UpdateStatus>('check_for_updates', { manual })
+      const result = await checkForUpdates<UpdateStatus>(manual)
       // 主动点击检查时允许重新弹出就绪/可用动画（同一代次也重新展示）
       acceptStatus(result, { forcePresent: true })
     } catch (e) {
@@ -172,7 +178,7 @@ export const useUpdaterStore = defineStore('updater', () => {
 
   async function cancelNow() {
     try {
-      await invoke('cancel_update')
+      await cancelUpdate()
     } catch (e) {
       void errorFileLog('updater', 'cancel-failed', { error: String(e) })
       useNoticeStore().push('取消更新失败', { type: 'error' })
@@ -181,7 +187,7 @@ export const useUpdaterStore = defineStore('updater', () => {
 
   async function restartNow() {
     try {
-      await invoke('restart_for_update')
+      await restartForUpdate()
       return true
     } catch (e) {
       void errorFileLog('updater', 'restart-failed', { error: String(e) })
@@ -230,13 +236,13 @@ export const useUpdaterStore = defineStore('updater', () => {
   async function start() {
     const w = window as unknown as { __updater_unlisten?: () => void }
     w.__updater_unlisten?.()
-    w.__updater_unlisten = await listen<UpdateStatus>('update-status-changed', event => {
+    w.__updater_unlisten = await listenTauri<UpdateStatus>(UPDATE_STATUS_CHANGED_EVENT, event => {
       acceptStatus(event.payload)
     })
 
-    acceptStatus(await invoke<UpdateStatus>('get_update_status'))
+    acceptStatus(await getUpdateStatus<UpdateStatus>())
     // Rust 侧在返回前已写"已展示"标记；关闭公告因此不需要任何回执
-    notice.value = await invoke<EmergencyNotice | null>('get_emergency_notice')
+    notice.value = await getEmergencyNotice<EmergencyNotice>()
     if (useSettingsStore().automaticUpdatesEnabled) scheduleNext(3000)
   }
 

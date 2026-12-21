@@ -1,0 +1,223 @@
+@use 'variables' as *;
+
+// 深色确认框（ActionConfirmDialog / WarningConfirmDialog）共用的声明级 mixin：只收两块壳相同的结构，强调色走 --dialog-accent，皮肤差异（宽度、字号、读数条、按钮文案）留在各自组件
+
+@mixin system-dialog-mask {
+  position: fixed;
+  inset: 0;
+  z-index: $z-float-dialog;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background:
+    repeating-linear-gradient(0deg, transparent 0 3px, rgba(255, 255, 255, 0.012) 3px 4px),
+    rgba(4, 7, 9, 0.76);
+}
+
+@mixin system-dialog-frame($width) {
+  position: relative;
+  width: $width;
+  color: white;
+  background: #111517;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 18px 18px 0 rgba(0, 0, 0, 0.36);
+  outline: none;
+
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    z-index: 3;
+    width: 22px;
+    height: 22px;
+    pointer-events: none;
+  }
+
+  &::before {
+    top: -5px;
+    left: -5px;
+    border-top: 2px solid var(--dialog-accent);
+    border-left: 2px solid var(--dialog-accent);
+  }
+
+  &::after {
+    right: -5px;
+    bottom: -5px;
+    border-right: 2px solid var(--dialog-accent);
+    border-bottom: 2px solid var(--dialog-accent);
+  }
+}
+
+@mixin system-dialog-rail {
+  height: 5px;
+  display: grid;
+  grid-template-columns: 1fr 12px 12px 12px 52px;
+  gap: 4px;
+  background: black;
+
+  span { background: var(--dialog-accent); }
+  span:last-child { background: var(--dialog-cyan); }
+}
+
+@mixin system-dialog-header($min-height) {
+  min-height: $min-height;
+  display: grid;
+  grid-template-columns: 70px 1fr auto;
+  align-items: stretch;
+  color: white;
+  background:
+    linear-gradient(115deg, transparent 0 72%, rgba(255, 255, 255, 0.035) 72% 73%, transparent 73%),
+    #090c0e;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.13);
+}
+
+@mixin system-dialog-index {
+  padding: 18px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: var(--dialog-accent);
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
+
+  span { font: 10px $font-en-geo; letter-spacing: 0.12em; }
+  strong { font: 30px/0.9 $font-en-title; }
+}
+
+@mixin system-dialog-heading($h2-size) {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+
+  > span {
+    margin-bottom: 5px;
+    color: var(--dialog-accent);
+    font: 10px $font-en-geo;
+    letter-spacing: 0.12em;
+  }
+
+  h2 {
+    margin: 0;
+    font: #{$h2-size}/1.2 $font-cn-heavy;
+  }
+}
+
+@mixin system-dialog-level {
+  min-width: 112px;
+  padding: 18px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  color: var(--dialog-accent);
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+
+  span { font: 11px $font-en-title; letter-spacing: 0.1em; }
+  strong { font: 11px $font-en-geo; color: rgba(255, 255, 255, 0.56); }
+}
+
+@mixin system-dialog-body($min-height) {
+  min-height: $min-height;
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    #15191b;
+  background-size: 32px 32px;
+}
+
+@mixin system-dialog-symbol($bg) {
+  padding: 24px 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: $bg;
+  border-right: 1px solid rgba(255, 255, 255, 0.1);
+
+  strong {
+    width: 52px;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--dialog-accent);
+    border: 2px solid var(--dialog-accent);
+    font: 38px/1 $font-en-title;
+  }
+
+  span {
+    color: var(--dialog-accent);
+    font: 10px/1.15 $font-en-geo;
+    letter-spacing: 0.1em;
+  }
+}
+
+@mixin system-dialog-note($padding-top) {
+  margin: auto 0 0;
+  padding-top: $padding-top;
+  color: rgba(255, 255, 255, 0.42);
+  font: 11px/1.55 $font-cn-bold;
+}
+
+@mixin system-dialog-actions($min-height) {
+  min-height: $min-height;
+  display: grid;
+  grid-template-columns: 1fr 132px 148px;
+  align-items: stretch;
+  background: #0b0e10;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+@mixin system-dialog-status {
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: rgba(255, 255, 255, 0.42);
+  font: 8px $font-en-geo;
+  letter-spacing: 0.08em;
+}
+
+@mixin system-dialog-status-square {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  background: var(--dialog-cyan);
+}
+
+@mixin system-dialog-button {
+  position: relative;
+  padding: 0 16px;
+  border: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  font: 13px $font-cn-bold;
+  cursor: pointer;
+  transition: background 0.22s, color 0.22s;
+
+  span {
+    position: absolute;
+    top: 7px;
+    left: 9px;
+    font: 8px $font-en-title;
+    opacity: 0.46;
+  }
+
+  &:focus-visible {
+    outline: 2px solid white;
+    outline-offset: -5px;
+  }
+}
+
+// 取消是“不做任何更改”的安全默认选项，用中性黑白反转而不是红色强调
+@mixin system-dialog-cancel-button {
+  color: white;
+  background: transparent;
+
+  &:hover,
+  &:focus-visible {
+    color: black;
+    background: white;
+  }
+}

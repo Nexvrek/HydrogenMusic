@@ -1,7 +1,5 @@
 import { computed, watch } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
-import { emitTo, type listen } from '@tauri-apps/api/event'
-import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
+import { emitToWindow, listenWindow } from '@/services/tauriEvents'
 import { useBpmDetector } from '@/composables/useBpmDetector'
 import { useLikeStore } from '@/stores/likeStore'
 import { useLyricStore } from '@/stores/lyricStore'
@@ -126,16 +124,14 @@ function nextProjectionSeq(w: ProjectionRuntimeWindow): number {
 // 导出是为了让测试里的假 transport 能被这个契约检查住，而不是靠断言绕过去。
 // 不导出的话测试只能把假对象断言成 never，那样它和真契约脱钩，这里改了签名测试不会红
 export interface OverlayProjectionTransport {
-  invoke: typeof invoke
-  emitTo: typeof emitTo
-  listen: typeof listen
+  emitTo: typeof emitToWindow
+  listen: typeof listenWindow
 }
 
 // listen 必须窗口定向：顶层 listen 是 EventTarget.Any，会收到 emitTo 发给辅助窗口的投影事件
 const tauriTransport: OverlayProjectionTransport = {
-  invoke,
-  emitTo,
-  listen: (event, handler) => getCurrentWebviewWindow().listen(event, handler),
+  emitTo: emitToWindow,
+  listen: listenWindow,
 }
 
 /** 歌词窗控制条 action → settings 落库的字段映射（目标状态语义，直接写 patch） */

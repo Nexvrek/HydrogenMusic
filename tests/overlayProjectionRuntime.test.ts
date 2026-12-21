@@ -86,7 +86,6 @@ function makeTransport() {
         handlers.set(event, handler)
         return vi.fn()
       }),
-      invoke: vi.fn(async () => undefined),
       emitTo: vi.fn(async (target: unknown, event: string, payload?: unknown) => {
         emitted.push({ target, event, payload })
       }),
@@ -147,7 +146,6 @@ describe('overlayProjection ready/bootstrap', () => {
     const { transport, emitted } = makeTransport()
     await startOverlayProjection(transport, runtime)
 
-    expect(transport.invoke).not.toHaveBeenCalled()
     expect(emitted.map(item => item.event)).toEqual(['aux:bootstrap', 'aux:bootstrap', 'aux:bootstrap'])
     expect(emitted.map(item => item.target)).toEqual(['desktop-lyric', 'tray-menu', 'mini-player'])
   })

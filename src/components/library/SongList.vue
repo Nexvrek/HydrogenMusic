@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { open } from '@tauri-apps/plugin-dialog'
+import { dialogExtensions } from '@/services/mediaExtensions'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { formatTime } from '@/utils/formatTime'
 import { trackKey } from '@/utils/trackKey'
@@ -139,10 +140,12 @@ function addToPlaylist(playlistId: string, track: Track) {
 
 async function pickCover(track: Track) {
   closeMenu()
+  const extensions = await dialogExtensions('image')
+  if (!extensions) return
   const selected = await open({
     multiple: false,
     title: '选择曲绘',
-    filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
+    filters: [{ name: '图片', extensions }],
   })
   if (!selected) return
   // 存原始路径（持久化后跨会话有效），显示时由 currentCover 转 asset URL

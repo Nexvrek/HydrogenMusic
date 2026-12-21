@@ -1,13 +1,6 @@
 import type { BackgroundSpec } from '@/utils/appBackground'
 
-export const AUX_EVENTS = {
-  ready: 'aux:ready',
-  bootstrap: 'aux:bootstrap',
-  state: 'aux:state',
-  action: 'aux:action',
-  // Rust show 窗口后发给该窗口：瞬态窗（托盘菜单）hide 不销毁，靠它重放入场动画
-  shown: 'aux:shown',
-} as const
+export { AUX_EVENTS } from '@/services/tauriEvents'
 
 export type AuxRole = 'desktopLyric' | 'miniPlayer' | 'trayMenu'
 

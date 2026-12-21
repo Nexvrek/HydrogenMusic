@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { watch } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getSession, saveSession } from '@/services/tauriCommands'
 import { usePlayerStore, type PlayMode } from '@/stores/playerStore'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { registerFlush } from '@/services/flushRegistry'
@@ -57,7 +57,7 @@ export const useSessionStore = defineStore('session', () => {
   function save(): Promise<void> {
     saveChain = saveChain.then(async () => {
       try {
-        await invoke('save_session', { data: await collect() })
+        await saveSession(await collect())
       } catch (e) {
         // session 是可丢弃的运行痕迹，保存失败不打断播放，但用户得知道进度可能丢：通知同文本自动聚合成 xN 不轰炸，排查依据落 err 日志
         console.error('保存 session 失败:', e)
@@ -85,7 +85,7 @@ export const useSessionStore = defineStore('session', () => {
   /** 启动恢复 + 注册变更监听，main.ts bootstrap 专用（settings hydrate 之后调用） */
   async function restore() {
     try {
-      const s = await invoke<Record<string, unknown>>('get_session')
+      const s = await getSession()
       if (typeof s.volume === 'number') {
         player.audio.setVolume(s.volume)
       }

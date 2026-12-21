@@ -4,7 +4,18 @@
 //
 // 注意 plugin_call 的错误类型不是字符串而是结构化对象：桥接层要按 kind 决定"还能不能重试"（QR 轮询靠它区分继续轮询还是落终止态），裸字符串前缀表达不了。
 
-import { invoke } from '@tauri-apps/api/core'
+import {
+  pluginCall,
+  pluginCommitInstall,
+  pluginIcon as pluginIconCommand,
+  pluginList,
+  pluginLogout,
+  pluginPreviewInstallFromFile,
+  pluginPreviewInstallFromUrl,
+  pluginSetEnabled,
+  pluginTakeResetNotices,
+  pluginUninstall,
+} from '@/services/tauriCommands'
 
 /** 验签裁决结果。判定全在 Rust 做，前端只展示不判定 */
 export type PluginSignatureStatus =
@@ -153,7 +164,7 @@ export function describePluginError(error: PluginCallError): string {
 }
 
 export function listPlugins(): Promise<{ plugins: PluginSummary[] }> {
-  return invoke('plugin_list')
+  return pluginList<{ plugins: PluginSummary[] }>()
 }
 
 /** 启动时因安装包签名不再通过、已被清掉登录与数据的插件 */
@@ -164,36 +175,36 @@ export interface PluginResetNotice {
 
 /** 取走即清空，只在启动时取一次 */
 export function takePluginResetNotices(): Promise<PluginResetNotice[]> {
-  return invoke('plugin_take_reset_notices')
+  return pluginTakeResetNotices<PluginResetNotice[]>()
 }
 
 /** 插件图标（data URL）。包里没放图标时为 null，调用方自己决定怎么占位 */
 export function pluginIcon(id: string): Promise<string | null> {
-  return invoke('plugin_icon', { id })
+  return pluginIconCommand(id)
 }
 
 export function previewInstallFromFile(path: string): Promise<InstallPreview> {
-  return invoke('plugin_preview_install_from_file', { path })
+  return pluginPreviewInstallFromFile<InstallPreview>(path)
 }
 
 export function previewInstallFromUrl(url: string): Promise<InstallPreview> {
-  return invoke('plugin_preview_install_from_url', { url })
+  return pluginPreviewInstallFromUrl<InstallPreview>(url)
 }
 
 export function commitInstall(token: number): Promise<PluginSummary> {
-  return invoke('plugin_commit_install', { token })
+  return pluginCommitInstall<PluginSummary>(token)
 }
 
 export function setPluginEnabled(id: string, enabled: boolean): Promise<void> {
-  return invoke('plugin_set_enabled', { id, enabled })
+  return pluginSetEnabled(id, enabled)
 }
 
 export function uninstallPlugin(id: string): Promise<void> {
-  return invoke('plugin_uninstall', { id })
+  return pluginUninstall(id)
 }
 
 export function logoutPlugin(id: string): Promise<void> {
-  return invoke('plugin_logout', { id })
+  return pluginLogout(id)
 }
 
 /**
@@ -207,5 +218,5 @@ export function callPlugin<T>(
   args: unknown[] = [],
   cancelGroup?: string,
 ): Promise<T> {
-  return invoke('plugin_call', { id, method, args, cancelGroup })
+  return pluginCall<T>(id, method, args, cancelGroup)
 }

@@ -8,6 +8,8 @@ import { useLikeStore } from '@/stores/likeStore'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { useNoticeStore } from '@/stores/noticeStore'
 import { listProviders } from '@/services/cloudProviders'
+import { dialogExtensions } from '@/services/mediaExtensions'
+import { getLogsDir } from '@/services/tauriCommands'
 import { trackKey } from '@/utils/trackKey'
 import { filterLibraryTracks, aggregateAlbums, aggregateArtists } from '@/utils/librarySearch'
 import SongList from '@/components/library/SongList.vue'
@@ -212,20 +214,21 @@ onBeforeRouteLeave(() => {
 
 // 库读取失败状态的反馈出口：打开日志目录（debug.log 所在）
 async function openLogsDir() {
-  const { invoke } = await import('@tauri-apps/api/core')
   const { openPath } = await import('@tauri-apps/plugin-opener')
-  await openPath(await invoke<string>('get_logs_dir'))
+  await openPath(await getLogsDir())
 }
 
 // 文件夹添加/移出的唯一入口是文件夹管理面板，本视图不直接选目录
 
 async function addFiles() {
+  const extensions = await dialogExtensions('audio')
+  if (!extensions) return
   const selected = await open({
     multiple: true,
     title: '选择音乐',
     filters: [{
       name: '音乐',
-      extensions: ['mp3', 'flac', 'wav', 'm4a', 'ogg', 'opus', 'aac', 'aiff', 'wma', 'ape'],
+      extensions,
     }],
   })
   if (!selected || selected.length === 0) return

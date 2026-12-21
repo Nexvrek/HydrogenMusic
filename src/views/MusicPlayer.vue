@@ -12,6 +12,7 @@ import { useLikeStore } from '@/stores/likeStore'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { useLyricStore } from '@/stores/lyricStore'
 import { getCoverArt } from '@/services/tauriCommands'
+import { dialogExtensions } from '@/services/mediaExtensions'
 import { isInAnyCollection, toggleLikeMembership } from '@/services/collections'
 import {
   deleteManagedLyricForTrack,
@@ -591,10 +592,12 @@ watch(() => player.currentTrack, async (track) => {
 
 async function pickCover() {
   if (!player.currentTrack) return
+  const extensions = await dialogExtensions('image')
+  if (!extensions) return
   const selected = await open({
     multiple: false,
     title: '选择曲绘',
-    filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
+    filters: [{ name: '图片', extensions }],
   })
   if (!selected) return
   // 存原始路径（持久化后跨会话有效），显示时由 currentCover 转 asset URL

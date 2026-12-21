@@ -138,8 +138,12 @@ fn paint(buf: &mut [u32], color: u32, sdf: impl Fn(f32, f32) -> f32) {
     }
 }
 
-unsafe fn create_icon_from_pixels(pixels: &[u32], size: i32) -> HICON {
+unsafe fn create_icon_from_pixels(pixels: &[u32], size: i32) -> Option<HICON> {
     let hdc_screen = GetDC(HWND::default());
+    if hdc_screen.is_invalid() {
+        dbg_log!("[thumbbar] create icon failed: GetDC returned invalid HDC");
+        return None;
+    }
     let bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -149,15 +153,45 @@ unsafe fn create_icon_from_pixels(pixels: &[u32], size: i32) -> HICON {
         ..Default::default()
     };
     let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-    let hbm_color = CreateDIBSection(hdc_screen, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+    let hbm_color = match CreateDIBSection(hdc_screen, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+        Ok(bitmap) => {
+            if bits.is_null() {
+                let _ = DeleteObject(bitmap);
+                dbg_log!("[thumbbar] create icon failed: DIB bits is null");
+                ReleaseDC(HWND::default(), hdc_screen);
+                return None;
+            }
+            bitmap
+        }
+        Err(e) => {
+            dbg_log!("[thumbbar] create icon failed: CreateDIBSection error: {}", e);
+            ReleaseDC(HWND::default(), hdc_screen);
+            return None;
+        }
+    };
     std::ptr::copy_nonoverlapping(pixels.as_ptr() as *const u8, bits as *mut u8, (size * size * 4) as usize);
     let hbm_mask = CreateBitmap(size, size, 1, 1, None);
+    if hbm_mask.is_invalid() {
+        dbg_log!("[thumbbar] create icon failed: CreateBitmap returned invalid bitmap");
+        let _ = DeleteObject(hbm_color);
+        ReleaseDC(HWND::default(), hdc_screen);
+        return None;
+    }
     let ii = ICONINFO { fIcon: TRUE, hbmMask: hbm_mask, hbmColor: hbm_color, ..Default::default() };
-    let icon = CreateIconIndirect(&ii).unwrap_or_default();
+    let icon = match CreateIconIndirect(&ii) {
+        Ok(icon) => icon,
+        Err(e) => {
+            dbg_log!("[thumbbar] create icon failed: CreateIconIndirect error: {}", e);
+            let _ = DeleteObject(hbm_color);
+            let _ = DeleteObject(hbm_mask);
+            ReleaseDC(HWND::default(), hdc_screen);
+            return None;
+        }
+    };
     let _ = DeleteObject(hbm_color);
     let _ = DeleteObject(hbm_mask);
     ReleaseDC(HWND::default(), hdc_screen);
-    icon
+    Some(icon)
 }
 
 const SIZE: usize = 16;
@@ -333,7 +367,7 @@ fn com_thread_main(hwnd_raw: isize, rx: Receiver<ComMsg>) {
                 if created {
                     apply_play_state(&taskbar, hwnd, last_playing, last_can_play);
                 } else {
-                    dbg_log!("[thumbbar] create failed after retries");
+                    err_log!("[thumbbar] create failed after retries");
                 }
             }
             ComMsg::UpdatePlayState { playing, can_play } => {
@@ -383,12 +417,20 @@ fn try_create_buttons(hwnd: HWND, taskbar: &mut Option<ITaskbarList3>, himl: &mu
         if new_himl == HIMAGELIST::default() {
             return false;
         }
-        let icons = [
-            create_icon_from_pixels(&make_prev_icon(color), SIZE as i32),
-            create_icon_from_pixels(&make_play_icon(color), SIZE as i32),
-            create_icon_from_pixels(&make_pause_icon(color), SIZE as i32),
-            create_icon_from_pixels(&make_next_icon(color), SIZE as i32),
-        ];
+        let mut icons: Vec<HICON> = Vec::with_capacity(4);
+        for pixels in [
+            make_prev_icon(color),
+            make_play_icon(color),
+            make_pause_icon(color),
+            make_next_icon(color),
+        ] {
+            let Some(icon) = create_icon_from_pixels(&pixels, SIZE as i32) else {
+                for icon in &icons { let _ = DestroyIcon(*icon); }
+                let _ = ImageList_Destroy(new_himl);
+                return false;
+            };
+            icons.push(icon);
+        }
         for icon in &icons { ImageList_ReplaceIcon(new_himl, -1, *icon); }
         for icon in &icons { let _ = DestroyIcon(*icon); }
         if tb.ThumbBarSetImageList(hwnd, new_himl).is_err() {

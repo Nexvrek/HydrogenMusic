@@ -224,7 +224,7 @@ pub fn update_settings_internal(
 
     let mut guard = state.settings.lock().map_err(|_| "设置状态锁获取失败")?;
     let mut merged = serde_json::to_value(&*guard).map_err(|e| format!("序列化失败: {}", e))?;
-    let merged_obj = merged.as_object_mut().unwrap();
+    let merged_obj = merged.as_object_mut().ok_or("设置序列化结果不是对象")?;
     for (key, value) in patch_obj {
         if !merged_obj.contains_key(key) {
             return Err(format!("未知设置键: {}", key));

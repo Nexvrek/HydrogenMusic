@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { usePluginRegistryStore } from '@/stores/pluginRegistryStore'
 import { getProvider } from '@/services/cloudProviders'
+import { dialogExtensions } from '@/services/mediaExtensions'
+import {
+  clearBpmCache,
+  getBpmCacheInfo,
+  getCacheDir,
+  importBackgroundImage,
+} from '@/services/tauriCommands'
 import { useUpdaterStore } from '@/stores/updaterStore'
 import { SHORTCUT_ACTIONS, effectiveBindings, bindingFromEvent, findConflict, formatBinding } from '@/utils/shortcuts'
 import { errorFileLog } from '@/utils/debug'
@@ -281,15 +287,17 @@ const bgImageBusy = ref(false)
 // 选的图复制进 data/backgrounds/，原图挪走删掉都不影响；设置里只记复制后的文件名
 async function pickBackgroundImage() {
   if (bgImageBusy.value) return
+  const extensions = await dialogExtensions('image')
+  if (!extensions) return
   const { open: openDialog } = await import('@tauri-apps/plugin-dialog')
   const selected = await openDialog({
     title: '选择背景图片',
-    filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
+    filters: [{ name: '图片', extensions }],
   })
   if (typeof selected !== 'string') return
   bgImageBusy.value = true
   try {
-    const name = await invoke<string>('import_background_image', { src: selected })
+    const name = await importBackgroundImage(selected)
     await settings.update({ backgroundImage: name })
   } catch (e) {
     void errorFileLog('background', 'import-failed', { error: String(e) })
@@ -316,8 +324,8 @@ const clearing = ref(false)
 
 async function loadCacheInfo() {
   try {
-    cacheDir.value = await invoke('get_cache_dir')
-    const info: { count: number; sizeBytes: number } = await invoke('get_bpm_cache_info')
+    cacheDir.value = await getCacheDir()
+    const info = await getBpmCacheInfo()
     if (info.sizeBytes === 0 && info.count === 0) {
       cacheDesc.value = '当前无缓存'
     } else if (info.sizeBytes >= 1048576) {
@@ -338,7 +346,7 @@ async function clearAllCache() {
   clearing.value = true
   cacheDesc.value = '清除中...'
   try {
-    await invoke('clear_bpm_cache')
+    await clearBpmCache()
     await loadCacheInfo()
   } catch (e) {
     // 删除失败（文件被占用等）必须可见：不能停在"清除中..."装忙。Rust 侧已 err_log，前端配对留痕

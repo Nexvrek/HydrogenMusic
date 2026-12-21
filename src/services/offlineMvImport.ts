@@ -7,7 +7,7 @@
 // 成功就 commitForTrack(快照, 路径, 空轴) 候选事务落库，轴的生命周期跟着视频走，换视频不继承旧轴。
 // 失败/取消完全不碰 offlineMvStore 的写接口，旧视频旧轴原样躺着；进了 saving 的提交不可撤销。
 // 完成/失败走全局通知告知，因为进度 UI 那会儿可能早就不在了。
-import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listenTauri, MV_DIGEST_PROGRESS_EVENT, type UnlistenFn } from '@/services/tauriEvents'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import {
   mvVideoDigest,
@@ -74,7 +74,7 @@ export async function importOfflineMvVideo(
   // listen 全程包在 try/finally 内、可空句柄：注册 reject 时不能让任务永久卡在 hashing
   let unlisten: UnlistenFn | null = null
   try {
-    unlisten = await listen<DigestProgressPayload>('mv-digest-progress', event => {
+    unlisten = await listenTauri<DigestProgressPayload>(MV_DIGEST_PROGRESS_EVENT, event => {
       // 多任务并发：按 taskId 路由，别的任务的进度不串台
       if (event.payload.taskId !== taskId || event.payload.total <= 0) return
       importStore.updateProgress(

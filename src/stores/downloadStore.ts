@@ -1,9 +1,9 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { listen } from '@tauri-apps/api/event'
 import { getProvider, selectedQuality } from '@/services/cloudProviders'
 import { loadAppData, saveAppData } from '@/services/appData'
 import { registerFlush } from '@/services/flushRegistry'
+import { DOWNLOAD_PROGRESS_EVENT, listenTauri } from '@/services/tauriEvents'
 import {
   cancelDownload,
   deleteDownloadedFile,
@@ -457,7 +457,7 @@ export const useDownloadStore = defineStore('download', () => {
       __download_activity_handler?: () => void
     }
     win.__download_progress_unlisten?.()
-    win.__download_progress_unlisten = await listen<DownloadProgressEvent>('download-progress', event => {
+    win.__download_progress_unlisten = await listenTauri<DownloadProgressEvent>(DOWNLOAD_PROGRESS_EVENT, event => {
       const task = tasks.value.find(item => item.taskId === event.payload.taskId)
       if (!task || (task.status !== 'running' && task.status !== 'paused')) return
       task.receivedBytes = event.payload.receivedBytes

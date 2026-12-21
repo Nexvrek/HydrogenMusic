@@ -1,4 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
+import type { AudioSource } from '@/types/audioSource'
+import type { AppSettings, VersionedSettings } from '@/types/settings'
 import type { Track } from '@/types/track'
 import type { LyricKind, ManagedLyricBundle } from '@/types/lyrics'
 
@@ -48,6 +50,15 @@ export async function getTrackMetadata(paths: string[]): Promise<TrackMetadataRe
 
 export async function getCoverArt(filePath: string): Promise<string | null> {
   return invoke('get_cover_art', { filePath })
+}
+
+export interface MediaExtensions {
+  audio: string[]
+  image: string[]
+}
+
+export async function getMediaExtensions(): Promise<MediaExtensions> {
+  return invoke('get_media_extensions')
 }
 
 export interface LyricFiles {
@@ -216,6 +227,240 @@ export async function deleteDownloadCredential(domain: string): Promise<void> {
 /** 清掉解析网页时留下的浏览数据。配的凭证不受影响，下次解析仍会按配置重新登录 */
 export async function clearSnifferProfile(): Promise<void> {
   return invoke('clear_sniffer_profile')
+}
+
+// ── 设置 / 会话 / 用户数据 / 背景 / 缓存 / 日志 ──
+
+export async function getSettings(): Promise<VersionedSettings> {
+  return invoke('get_settings')
+}
+
+export async function updateSettings(patch: Partial<AppSettings>): Promise<VersionedSettings> {
+  return invoke('update_settings', { patch })
+}
+
+export async function getSession(): Promise<Record<string, unknown>> {
+  return invoke('get_session')
+}
+
+export async function saveSession(data: Record<string, unknown>): Promise<void> {
+  return invoke('save_session', { data })
+}
+
+export async function getAppData<T>(name: string): Promise<T> {
+  return invoke('get_app_data', { name })
+}
+
+export async function backupAppData(name: string, label: string): Promise<string> {
+  return invoke('backup_app_data', { name, label })
+}
+
+export async function saveAppData(name: string, data: unknown): Promise<void> {
+  return invoke('save_app_data', { name, data })
+}
+
+export async function importBackgroundImage(src: string): Promise<string> {
+  return invoke('import_background_image', { src })
+}
+
+export async function resolveBackgroundImage(name: string): Promise<string | null> {
+  return invoke('resolve_background_image', { name })
+}
+
+export async function getLogsDir(): Promise<string> {
+  return invoke('get_logs_dir')
+}
+
+// ── 系统媒体控件 / BPM / 更新器 / 窗口 / 外链视频下载 / 插件 / 音频 ──
+
+export async function updateMediaControls<T>(state: T): Promise<void> {
+  return invoke('update_media_controls', { state })
+}
+
+export async function analyzeBpm(filePath: string, whole: boolean, token: number): Promise<number | null> {
+  return invoke('analyze_bpm', { filePath, whole, token })
+}
+
+export async function analyzeBpmUrl(
+  cacheKey: string,
+  url: string,
+  whole: boolean,
+  token: number,
+): Promise<number | null> {
+  return invoke('analyze_bpm_url', { cacheKey, url, whole, token })
+}
+
+export async function cancelBpm(before: number): Promise<void> {
+  return invoke('cancel_bpm', { before })
+}
+
+export async function clearBpmCache(): Promise<void> {
+  return invoke('clear_bpm_cache')
+}
+
+export interface BpmCacheInfo {
+  count: number
+  sizeBytes: number
+}
+
+export async function getBpmCacheInfo(): Promise<BpmCacheInfo> {
+  return invoke('get_bpm_cache_info')
+}
+
+export async function getCacheDir(): Promise<string> {
+  return invoke('get_cache_dir')
+}
+
+export async function checkForUpdates<T>(manual: boolean): Promise<T> {
+  return invoke('check_for_updates', { manual })
+}
+
+export async function cancelUpdate(): Promise<void> {
+  return invoke('cancel_update')
+}
+
+export async function restartForUpdate(): Promise<void> {
+  return invoke('restart_for_update')
+}
+
+export async function getUpdateStatus<T>(): Promise<T> {
+  return invoke('get_update_status')
+}
+
+export async function getEmergencyNotice<T>(): Promise<T | null> {
+  return invoke('get_emergency_notice')
+}
+
+export async function setPlayerWindowMode<T>(mode: string): Promise<T> {
+  return invoke('set_player_window_mode', { mode })
+}
+
+export async function playerWindowModeReady(
+  requestId: number,
+  success: boolean,
+  error: string | null,
+): Promise<void> {
+  return invoke('player_window_mode_ready', { requestId, success, error })
+}
+
+export async function downloadExternalVideo(request: {
+  taskId: number
+  url: string
+  filename: string
+  kind: VideoCandidateKind
+}): Promise<string> {
+  return invoke('download_external_video', { request })
+}
+
+export async function cancelExternalVideo(taskId: number): Promise<void> {
+  return invoke('cancel_external_video', { taskId })
+}
+
+export async function pluginList<T>(): Promise<T> {
+  return invoke('plugin_list')
+}
+
+export async function pluginTakeResetNotices<T>(): Promise<T> {
+  return invoke('plugin_take_reset_notices')
+}
+
+export async function pluginIcon(id: string): Promise<string | null> {
+  return invoke('plugin_icon', { id })
+}
+
+export async function pluginPreviewInstallFromFile<T>(path: string): Promise<T> {
+  return invoke('plugin_preview_install_from_file', { path })
+}
+
+export async function pluginPreviewInstallFromUrl<T>(url: string): Promise<T> {
+  return invoke('plugin_preview_install_from_url', { url })
+}
+
+export async function pluginCommitInstall<T>(token: number): Promise<T> {
+  return invoke('plugin_commit_install', { token })
+}
+
+export async function pluginSetEnabled(id: string, enabled: boolean): Promise<void> {
+  return invoke('plugin_set_enabled', { id, enabled })
+}
+
+export async function pluginUninstall(id: string): Promise<void> {
+  return invoke('plugin_uninstall', { id })
+}
+
+export async function pluginLogout(id: string): Promise<void> {
+  return invoke('plugin_logout', { id })
+}
+
+export async function pluginCall<T>(
+  id: string,
+  method: string,
+  args: unknown[],
+  cancelGroup?: string,
+): Promise<T> {
+  return invoke('plugin_call', { id, method, args, cancelGroup })
+}
+
+export async function exitApp(): Promise<void> {
+  return invoke('exit_app')
+}
+
+export async function audioPlay(
+  playbackId: number,
+  source: AudioSource,
+  startAt: number,
+  autoStart: boolean,
+): Promise<void> {
+  return invoke('audio_play', { playbackId, source, startAt, autoStart })
+}
+
+export async function audioPause(playbackId: number, user: boolean): Promise<void> {
+  return invoke('audio_pause', { playbackId, user })
+}
+
+export async function audioResume(playbackId: number): Promise<void> {
+  return invoke('audio_resume', { playbackId })
+}
+
+export async function audioSeek(playbackId: number, time: number, resume: boolean): Promise<void> {
+  return invoke('audio_seek', { playbackId, time, resume })
+}
+
+export async function audioStop(fade: boolean): Promise<void> {
+  return invoke('audio_stop', { fade })
+}
+
+export async function audioSetVolume(volume: number): Promise<void> {
+  return invoke('audio_set_volume', { volume })
+}
+
+export async function audioSetFade(enabled: boolean): Promise<void> {
+  return invoke('audio_set_fade', { enabled })
+}
+
+export async function audioArmNext(next: { playbackId: number; source: AudioSource } | null): Promise<void> {
+  return invoke('audio_arm_next', { next })
+}
+
+export async function audioPrepare(
+  source: AudioSource,
+  seconds: number,
+  bitrate: number | null,
+  order: number,
+): Promise<boolean> {
+  return invoke('audio_prepare', { source, seconds, bitrate, order })
+}
+
+export async function audioReleasePrepared(keep: Array<{ key: string; order: number }>): Promise<void> {
+  return invoke('audio_release_prepared', { keep })
+}
+
+export async function audioDropPrepared(key: string): Promise<void> {
+  return invoke('audio_drop_prepared', { key })
+}
+
+export async function audioReleaseFile(path: string): Promise<void> {
+  return invoke('audio_release_file', { path })
 }
 
 export function rawMetaToTrack(meta: RawTrackMeta): Track {

@@ -1,6 +1,11 @@
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { playerWindowModeReady, setPlayerWindowMode as setPlayerWindowModeCommand } from '@/services/tauriCommands'
+import {
+  listenTauri,
+  PLAYER_WINDOW_ERROR_EVENT,
+  PLAYER_WINDOW_PREPARE_EVENT,
+  PLAYER_WINDOW_RESTORE_EVENT,
+} from '@/services/tauriEvents'
 import { useNoticeStore } from '@/stores/noticeStore'
 import { useOfflineMvStore } from '@/stores/offlineMvStore'
 import { useOnlineMvStore } from '@/stores/onlineMvStore'
@@ -9,12 +14,9 @@ import { useUiStore } from '@/stores/uiStore'
 import { errorFileLog } from '@/utils/debug'
 import type { PlayerWindowMode, PlayerWindowModeSnapshot } from '@/overlay/protocol'
 
-const PREPARE_EVENT = 'player-window-mode-prepare'
-const RESTORE_EVENT = 'player-window-mode-restore'
-
 /** 标题栏与托盘最终都进 Rust 的目标状态事务，前端只负责收口属于主 realm 的播放器和自定义全屏状态。 */
 export async function setPlayerWindowMode(mode: PlayerWindowMode): Promise<PlayerWindowModeSnapshot> {
-  return invoke<PlayerWindowModeSnapshot>('set_player_window_mode', { mode })
+  return setPlayerWindowModeCommand<PlayerWindowModeSnapshot>(mode)
 }
 
 interface PlayerWindowRequest {
@@ -23,11 +25,7 @@ interface PlayerWindowRequest {
 }
 
 async function reply(requestId: number, error: unknown = null) {
-  await invoke('player_window_mode_ready', {
-    requestId,
-    success: error === null,
-    error: error === null ? null : String(error),
-  })
+  await playerWindowModeReady(requestId, error === null, error === null ? null : String(error))
 }
 
 async function prepareMini(requestId: number) {
@@ -67,9 +65,9 @@ async function restoreMain(requestId: number) {
 export async function installPlayerWindowModeListeners(): Promise<() => void> {
   const notice = useNoticeStore()
   const unlistens = await Promise.all([
-    listen<PlayerWindowRequest>(PREPARE_EVENT, event => { void prepareMini(event.payload.requestId) }),
-    listen<PlayerWindowRequest>(RESTORE_EVENT, event => { void restoreMain(event.payload.requestId) }),
-    listen<string>('player-window-error', event => { notice.push(event.payload, { type: 'error' }) }),
+    listenTauri<PlayerWindowRequest>(PLAYER_WINDOW_PREPARE_EVENT, event => { void prepareMini(event.payload.requestId) }),
+    listenTauri<PlayerWindowRequest>(PLAYER_WINDOW_RESTORE_EVENT, event => { void restoreMain(event.payload.requestId) }),
+    listenTauri<string>(PLAYER_WINDOW_ERROR_EVENT, event => { notice.push(event.payload, { type: 'error' }) }),
   ])
   return () => { for (const unlisten of unlistens) unlisten() }
 }

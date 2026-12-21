@@ -126,12 +126,12 @@ const codeLines = computed(() => props.code.split(' '))
   animation: center-mask-close 0.28s 0.18s linear both;
 }
 
-// 离场期间挡住点击穿透。这个 1000 是局部值：它是 .center-panel-mask 的伪元素，而遮罩自己带 z-index 就已经是层叠上下文，这个数字只和遮罩内部的兄弟比，出不去。别拿它跟 $z-float-* 那套比大小
+// 离场期间挡住点击穿透，排在 header（z-index 0）与正文（z-index 1）之上。2 是组件内部层序（A 域）的裸小数值，伪元素在 .center-panel-mask 的层叠上下文内只和遮罩里的兄弟比较，与 $z-float-* 不在同一个域
 .center-panel-leave-active.center-panel-mask::after {
   content: '';
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: 2;
   cursor: default;
 }
 

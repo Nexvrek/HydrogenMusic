@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { ref } from 'vue'
+import { useDialogBehavior } from '@/composables/useDialogBehavior'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -23,7 +24,6 @@ const emit = defineEmits<{
 
 const dialogRef = ref<HTMLElement | null>(null)
 const cancelButtonRef = ref<HTMLButtonElement | null>(null)
-let previousFocus: HTMLElement | null = null
 
 function cancel() {
   emit('cancel')
@@ -34,37 +34,12 @@ function confirm() {
 }
 
 // 警告默认落在取消按钮；Tab 限制在两个决策按钮之间，避免焦点穿透浮层。
-function onDialogKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    cancel()
-    return
-  }
-  if (event.key !== 'Tab') return
-
-  const buttons = dialogRef.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
-  if (!buttons?.length) return
-  const first = buttons[0]
-  const last = buttons[buttons.length - 1]
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault()
-    last.focus()
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault()
-    first.focus()
-  }
-}
-
-watch(() => props.open, open => {
-  if (open) {
-    previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    void nextTick(() => cancelButtonRef.value?.focus())
-    return
-  }
-  void nextTick(() => previousFocus?.focus())
+const { onDialogKeydown } = useDialogBehavior({
+  open: () => props.open,
+  onCancel: cancel,
+  dialogRef,
+  initialFocusRef: cancelButtonRef,
 })
-
-onBeforeUnmount(() => previousFocus?.focus())
 </script>
 
 <template>
@@ -142,160 +117,46 @@ onBeforeUnmount(() => previousFocus?.focus())
 
 <style scoped lang="scss">
 @use '@/assets/styles/variables' as *;
+@use '@/assets/styles/dialog' as *;
 
 .warning-mask {
-  position: fixed;
-  inset: 0;
-  z-index: $z-float-dialog;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 32px;
-  background:
-    repeating-linear-gradient(0deg, transparent 0 3px, rgba(255, 255, 255, 0.012) 3px 4px),
-    rgba(4, 7, 9, 0.76);
+  @include system-dialog-mask;
 }
 
 .warning-dialog {
-  --warning-cyan: #22c8ed;
   --warning-red: #e4473f;
+  --dialog-accent: var(--warning-red);
+  --dialog-cyan: #22c8ed;
 
-  position: relative;
-  width: min(650px, calc(100vw - 64px));
-  color: white;
-  background: #111517;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  box-shadow: 18px 18px 0 rgba(0, 0, 0, 0.36);
-  outline: none;
-
-  &::before,
-  &::after {
-    content: '';
-    position: absolute;
-    z-index: 3;
-    width: 22px;
-    height: 22px;
-    pointer-events: none;
-  }
-
-  &::before {
-    top: -5px;
-    left: -5px;
-    border-top: 2px solid var(--warning-red);
-    border-left: 2px solid var(--warning-red);
-  }
-
-  &::after {
-    right: -5px;
-    bottom: -5px;
-    border-right: 2px solid var(--warning-red);
-    border-bottom: 2px solid var(--warning-red);
-  }
+  @include system-dialog-frame(min(650px, calc(100vw - 64px)));
 }
 
 .warning-rail {
-  height: 5px;
-  display: grid;
-  grid-template-columns: 1fr 12px 12px 12px 52px;
-  gap: 4px;
-  background: black;
-
-  span { background: var(--warning-red); }
-  span:last-child { background: var(--warning-cyan); }
+  @include system-dialog-rail;
 }
 
 .warning-header {
-  min-height: 102px;
-  display: grid;
-  grid-template-columns: 70px 1fr auto;
-  align-items: stretch;
-  color: white;
-  background:
-    linear-gradient(115deg, transparent 0 72%, rgba(255, 255, 255, 0.035) 72% 73%, transparent 73%),
-    #090c0e;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.13);
+  @include system-dialog-header(102px);
 }
 
 .warning-index {
-  padding: 18px 12px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  color: var(--warning-red);
-  border-right: 1px solid rgba(255, 255, 255, 0.14);
-
-  span { font: 10px $font-en-geo; letter-spacing: 0.12em; }
-  strong { font: 30px/0.9 $font-en-title; }
+  @include system-dialog-index;
 }
 
 .warning-heading {
-  padding: 18px 20px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-
-  > span {
-    margin-bottom: 5px;
-    color: var(--warning-red);
-    font: 10px $font-en-geo;
-    letter-spacing: 0.12em;
-  }
-
-  h2 {
-    margin: 0;
-    font: 24px/1.2 $font-cn-heavy;
-  }
+  @include system-dialog-heading(24px);
 }
 
 .warning-level {
-  min-width: 112px;
-  padding: 18px 16px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: flex-end;
-  color: var(--warning-red);
-  border-left: 1px solid rgba(255, 255, 255, 0.14);
-
-  span { font: 11px $font-en-title; letter-spacing: 0.1em; }
-  strong { font: 11px $font-en-geo; color: rgba(255, 255, 255, 0.56); }
+  @include system-dialog-level;
 }
 
 .warning-body {
-  min-height: 202px;
-  display: grid;
-  grid-template-columns: 112px 1fr;
-  background:
-    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    #15191b;
-  background-size: 32px 32px;
+  @include system-dialog-body(202px);
 }
 
 .warning-symbol {
-  padding: 24px 18px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  background: rgba(228, 71, 63, 0.1);
-  border-right: 1px solid rgba(255, 255, 255, 0.1);
-
-  strong {
-    width: 52px;
-    height: 52px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--warning-red);
-    border: 2px solid var(--warning-red);
-    font: 38px/1 $font-en-title;
-  }
-
-  span {
-    color: var(--warning-red);
-    font: 10px/1.15 $font-en-geo;
-    letter-spacing: 0.1em;
-  }
+  @include system-dialog-symbol(rgba(228, 71, 63, 0.1));
 }
 
 .warning-copy {
@@ -336,70 +197,27 @@ onBeforeUnmount(() => previousFocus?.focus())
 }
 
 .warning-note {
-  margin: auto 0 0;
-  padding-top: 18px;
-  color: rgba(255, 255, 255, 0.42);
-  font: 11px/1.55 $font-cn-bold;
+  @include system-dialog-note(18px);
 }
 
 .warning-actions {
-  min-height: 66px;
-  display: grid;
-  grid-template-columns: 1fr 132px 148px;
-  align-items: stretch;
-  background: #0b0e10;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  @include system-dialog-actions(66px);
 }
 
 .action-status {
-  padding: 0 18px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  color: rgba(255, 255, 255, 0.42);
-  font: 8px $font-en-geo;
-  letter-spacing: 0.08em;
+  @include system-dialog-status;
 }
 
 .status-square {
-  width: 7px;
-  height: 7px;
-  flex-shrink: 0;
-  background: var(--warning-cyan);
+  @include system-dialog-status-square;
 }
 
 .warning-button {
-  position: relative;
-  padding: 0 16px;
-  border: 0;
-  border-left: 1px solid rgba(255, 255, 255, 0.14);
-  font: 13px $font-cn-bold;
-  cursor: pointer;
-  transition: background 0.22s, color 0.22s;
-
-  span {
-    position: absolute;
-    top: 7px;
-    left: 9px;
-    font: 8px $font-en-title;
-    opacity: 0.46;
-  }
-
-  &:focus-visible {
-    outline: 2px solid white;
-    outline-offset: -5px;
-  }
+  @include system-dialog-button;
 }
 
 .cancel-button {
-  color: var(--warning-red);
-  background: transparent;
-
-  &:hover,
-  &:focus-visible {
-    color: white;
-    background: var(--warning-red);
-  }
+  @include system-dialog-cancel-button;
 }
 
 .confirm-button {

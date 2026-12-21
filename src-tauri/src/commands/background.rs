@@ -20,8 +20,8 @@ use crate::err_log;
 use crate::paths::{atomic_write_bytes, AppPaths};
 
 const BACKGROUND_DIR: &str = "backgrounds";
-/// 与前端选图对话框的过滤器一致
-const ALLOWED_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "bmp"];
+/// 选图对话框的扩展名过滤器由 get_media_extensions 下发，与这里同一份
+pub(crate) const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp"];
 /// 源文件读入上限。先看文件声明的大小再读，超了不读进内存。比存下来的上限宽：大图缩到显示器大小后通常小得多
 const MAX_SOURCE_BYTES: u64 = 100 * 1024 * 1024;
 /// 存进应用数据的背景图上限，按缩放之后的大小比，不比原图
@@ -31,7 +31,7 @@ const JPEG_QUALITY: u8 = 90;
 
 fn allowed_extension(path: &Path) -> Option<String> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    ALLOWED_EXTENSIONS.contains(&ext.as_str()).then_some(ext)
+    IMAGE_EXTENSIONS.contains(&ext.as_str()).then_some(ext)
 }
 
 /// 文件名只认"纯数字.允许的扩展名"，也就是导入时自己起的名字。设置文件是用户能手改的，名字里带路径分隔符或 .. 就能指到 data/ 外面去
@@ -41,7 +41,7 @@ fn is_valid_name(name: &str) -> bool {
     };
     !stem.is_empty()
         && stem.bytes().all(|b| b.is_ascii_digit())
-        && ALLOWED_EXTENSIONS.contains(&ext)
+        && IMAGE_EXTENSIONS.contains(&ext)
 }
 
 /// 图要缩到多大才刚好在这块显示器上铺满（cover），返回缩后的宽高；任一方向本来就不比显示器大时返回 None，缩了反而铺不满。用整数算：贴住缩得少的那一边，另一边按比例向上取整，差一个像素就会露边

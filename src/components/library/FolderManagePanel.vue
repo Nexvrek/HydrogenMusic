@@ -319,6 +319,7 @@ function baseName(path: string): string {
       :message="removeFolderMessage"
       :note="`${pendingRemoveFolder?.path ?? ''}（不删除硬盘文件，重新添加目录可恢复）`"
       confirm-label="移除"
+      confirm-danger
       cancel-label="取消"
       code="LIB / 02"
       @confirm="confirmRemoveFolder"

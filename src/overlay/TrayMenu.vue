@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
-import { emitTo } from '@tauri-apps/api/event'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
+import {
+  frontendDebugLog,
+  frontendErrorLog,
+  getPlayerWindowMode,
+  trayMenuAction,
+} from '@/overlay/commands'
+import { PLAYER_WINDOW_MODE_STATE_EVENT, emitToWindow, listenWindow } from '@/services/tauriEvents'
 import {
   acceptsAuxEnvelope,
   AUX_EVENTS,
@@ -22,7 +27,7 @@ let lastPlayerWindowRevision = -1
 // 菜单窗 realm 没有 settingsStore，前端日志开关没人初始化；直接 invoke 由 Rust 侧开关裁决落不落盘
 function trayLog(event: string, fields: Record<string, string | number | boolean | null | undefined> = {}) {
   const details = Object.entries(fields).map(([key, value]) => `${key}=${String(value)}`).join(' ')
-  void invoke('frontend_debug_log', { message: `[tray-menu] ${event}${details ? ` ${details}` : ''}` })
+  void frontendDebugLog(`[tray-menu] ${event}${details ? ` ${details}` : ''}`)
 }
 // hide 不销毁组件，重新弹出靠 aux:shown 换 key 重放入场动画
 const showCount = ref(0)
@@ -57,7 +62,7 @@ let actionSeq = 0
 
 function sendAction(message: AuxActionMessage) {
   actionSeq = Math.max(actionSeq + 1, Date.now() * 1000)
-  void emitTo('main', AUX_EVENTS.action, {
+  void emitToWindow('main', AUX_EVENTS.action, {
     source: appWindow.label,
     seq: actionSeq,
     payload: message,
@@ -83,8 +88,8 @@ function playNext() {
 
 // Rust 域动作（不依赖主窗口 WebView 活性）：tray_menu_action 收口 command；一次性按钮（显示主窗口/锁定/退出）的关菜单由 Rust 分支顺带 hide，词是可重复按钮不关
 function rustAction(action: string, value?: boolean) {
-  invoke('tray_menu_action', { action, value: value ?? null }).catch((error: unknown) => {
-    void invoke('frontend_error_log', { message: `[tray-menu] action-failed action=${action} error=${String(error)}` })
+  trayMenuAction(action, value ?? null).catch((error: unknown) => {
+    void frontendErrorLog(`[tray-menu] action-failed action=${action} error=${String(error)}`)
   })
 }
 
@@ -93,11 +98,11 @@ async function runOneShot(kind: 'mode' | 'top', action: string, value: boolean) 
   pendingAction.value = kind
   failedAction.value = null
   try {
-    await invoke('tray_menu_action', { action, value })
+    await trayMenuAction(action, value)
   } catch (error) {
     failedAction.value = kind
     setTimeout(() => { if (failedAction.value === kind) failedAction.value = null }, 500)
-    void invoke('frontend_error_log', { message: `[tray-menu] action-failed action=${action} error=${String(error)}` })
+    void frontendErrorLog(`[tray-menu] action-failed action=${action} error=${String(error)}`)
   } finally {
     pendingAction.value = null
   }
@@ -137,13 +142,13 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   // 必须用窗口定向 listen：顶层 listen 是 EventTarget.Any，会收到 emitTo 发给别的窗口的事件，歌词投影（无 canPlay 字段）会把这里的投影覆盖成 undefined 导致全按钮禁用；部分注册失败时撤销已成功的那部分，不留没有 unlisten 句柄的半套监听
   const listenResults = await Promise.allSettled([
-    appWindow.listen<AuxEnvelope<TrayMenuProjection>>(AUX_EVENTS.bootstrap, event => applyEnvelope(event.payload)),
-    appWindow.listen<AuxEnvelope<TrayMenuProjection>>(AUX_EVENTS.state, event => applyEnvelope(event.payload)),
-    appWindow.listen<PlayerWindowModeSnapshot>('player-window-mode-state', event => applyPlayerWindowSnapshot(event.payload)),
-    appWindow.listen(AUX_EVENTS.shown, () => {
+    listenWindow<AuxEnvelope<TrayMenuProjection>>(AUX_EVENTS.bootstrap, event => applyEnvelope(event.payload)),
+    listenWindow<AuxEnvelope<TrayMenuProjection>>(AUX_EVENTS.state, event => applyEnvelope(event.payload)),
+    listenWindow<PlayerWindowModeSnapshot>(PLAYER_WINDOW_MODE_STATE_EVENT, event => applyPlayerWindowSnapshot(event.payload)),
+    listenWindow(AUX_EVENTS.shown, () => {
       showCount.value += 1
       // 首次建窗时 Rust 的定向事件可能早于 WebView listener 就绪，shown 后主动拉真源，事件只负责加速。
-      void invoke<PlayerWindowModeSnapshot>('get_player_window_mode').then(applyPlayerWindowSnapshot)
+      void getPlayerWindowMode<PlayerWindowModeSnapshot>().then(applyPlayerWindowSnapshot)
     }),
   ])
   const granted = listenResults
@@ -155,7 +160,7 @@ onMounted(async () => {
     return
   }
   unlistens.push(...granted)
-  void invoke<PlayerWindowModeSnapshot>('get_player_window_mode').then(applyPlayerWindowSnapshot).catch((error: unknown) => {
+  void getPlayerWindowMode<PlayerWindowModeSnapshot>().then(applyPlayerWindowSnapshot).catch((error: unknown) => {
     trayLog('player-window-state-failed', { error: String(error) })
   })
   // ready 事件可能在主窗口投影服务装监听前发出（冷启动竞态）：没收到任何投影就间隔重发，事件当加速器、重试当兜底
@@ -164,7 +169,7 @@ onMounted(async () => {
     if (disposed || projection.value !== null || readyAttempts >= 10) return
     readyAttempts += 1
     trayLog('ready-sent', { attempt: readyAttempts })
-    void emitTo('main', AUX_EVENTS.ready, { role: 'trayMenu' })
+    void emitToWindow('main', AUX_EVENTS.ready, { role: 'trayMenu' })
     setTimeout(sendReady, 1000)
   }
   sendReady()

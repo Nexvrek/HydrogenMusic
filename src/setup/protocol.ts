@@ -1,6 +1,12 @@
 // 壳与 Rust 之间的 IPC 类型与调用，唯一真源。字段名与 src-tauri/setup/src/commands.rs 的 serde 输出一一对应。
 import { invoke } from '@tauri-apps/api/core'
-import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import {
+  listenTauri,
+  SETUP_EXIT_BLOCKED_EVENT,
+  SETUP_FINISHED_EVENT,
+  SETUP_STAGE_EVENT,
+  type UnlistenFn,
+} from '@/services/tauriEvents'
 
 export type SetupMode = 'install' | 'update' | 'uninstall'
 export type StageState = 'pending' | 'running' | 'done' | 'failed'
@@ -76,14 +82,14 @@ export const api = {
 }
 
 export function onStage(handler: (stage: StageView) => void): Promise<UnlistenFn> {
-  return listen<StageView>('setup-stage', (event) => handler(event.payload))
+  return listenTauri<StageView>(SETUP_STAGE_EVENT, (event) => handler(event.payload))
 }
 
 export function onFinished(handler: (finished: Finished) => void): Promise<UnlistenFn> {
-  return listen<Finished>('setup-finished', (event) => handler(event.payload))
+  return listenTauri<Finished>(SETUP_FINISHED_EVENT, (event) => handler(event.payload))
 }
 
 /** Alt+F4 在进行中被拒时 Rust 发这个，payload 是原因文案 */
 export function onExitBlocked(handler: (reason: string) => void): Promise<UnlistenFn> {
-  return listen<string>('setup-exit-blocked', (event) => handler(event.payload))
+  return listenTauri<string>(SETUP_EXIT_BLOCKED_EVENT, (event) => handler(event.payload))
 }

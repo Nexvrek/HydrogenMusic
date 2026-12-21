@@ -1,6 +1,6 @@
 // 单例服务型 composable：检测结果与请求代次在模块级，全应用一份
 import { ref } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
+import { analyzeBpm, analyzeBpmUrl, cancelBpm } from '@/services/tauriCommands'
 import { DEBUG, debugFileLog } from '@/utils/debug'
 
 const detectedBpm = ref<number | null>(null)
@@ -21,8 +21,8 @@ export function useBpmDetector() {
     for (const whole of [false, true]) {
       try {
         const result = target.kind === 'file'
-          ? await invoke<number | null>('analyze_bpm', { filePath: target.path, whole, token: id })
-          : await invoke<number | null>('analyze_bpm_url', { cacheKey: target.cacheKey, url: target.url, whole, token: id })
+          ? await analyzeBpm(target.path, whole, id)
+          : await analyzeBpmUrl(target.cacheKey, target.url, whole, id)
         if (id !== currentId) return
         if (result !== null) {
           detectedBpm.value = Math.round(result)
@@ -41,7 +41,7 @@ export function useBpmDetector() {
     currentId++
     detectedBpm.value = null
     // 叫停 Rust 那边编号更早的分析：读网络缓存的那一路会放掉手里的下载缓存，不让上一首在后台接着下
-    void invoke('cancel_bpm', { before: currentId }).catch((e: unknown) => {
+    void cancelBpm(currentId).catch((e: unknown) => {
       void debugFileLog('bpm', 'cancel-failed', { error: String(e) })
     })
   }

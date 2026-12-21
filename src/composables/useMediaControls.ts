@@ -2,8 +2,8 @@
 // 系统媒体控件由宿主原生接管（src-tauri/src/platform）。WebView 的 navigator.mediaSession 不再用：歌曲不从 WebView 出声，Chromium 不会为它建媒体会话；WebView 的硬件媒体键处理也关了，媒体键只归歌曲，在线 MV 只能用它自己播放器上的按钮。
 // 任务栏缩略图按钮是另一件事，在 src/platform/useThumbbarEvents.ts
 import { watch, onScopeDispose } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { updateMediaControls } from '@/services/tauriCommands'
+import { listenTauri, MEDIA_CONTROLS_EVENT } from '@/services/tauriEvents'
 import type { usePlayerStore } from '@/stores/playerStore'
 import { trackKey } from '@/utils/trackKey'
 import { debugFileLog, errorFileLog } from '@/utils/debug'
@@ -154,7 +154,7 @@ export function useMediaControls(player: MediaControlsHost) {
     })
     // 包一层再调 invoke：它同步抛出的话也落进 catch，在路上的标记照样复位，不然之后的推送全被挡住
     void Promise.resolve()
-      .then(() => invoke('update_media_controls', { state }))
+      .then(() => updateMediaControls(state))
       .catch((error: unknown) => {
         void debugFileLog('media-controls', 'update-failed', { error: String(error) })
       })
@@ -185,7 +185,7 @@ export function useMediaControls(player: MediaControlsHost) {
   w.__media_controls_unlisten?.()
   w.__media_controls_unlisten = undefined
   const gen = (w.__media_controls_gen = (w.__media_controls_gen ?? 0) + 1)
-  void listen<MediaControlsAction>('media-controls', event => handleMediaControlsAction(player, event.payload)).then(
+  void listenTauri<MediaControlsAction>(MEDIA_CONTROLS_EVENT, event => handleMediaControlsAction(player, event.payload)).then(
     unlisten => {
       if (w.__media_controls_gen !== gen) {
         unlisten()

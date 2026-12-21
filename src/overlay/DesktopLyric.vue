@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { emitTo } from '@tauri-apps/api/event'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
+import { emitToWindow, listenWindow } from '@/services/tauriEvents'
 import {
   acceptsAuxEnvelope,
   AUX_EVENTS,
@@ -164,7 +164,7 @@ let actionSeq = 0
 
 function sendAction(message: AuxActionMessage) {
   actionSeq = Math.max(actionSeq + 1, Date.now() * 1000)
-  void emitTo('main', AUX_EVENTS.action, {
+  void emitToWindow('main', AUX_EVENTS.action, {
     source: appWindow.label,
     seq: actionSeq,
     payload: message,
@@ -260,11 +260,11 @@ watch([
 onMounted(async () => {
   // 必须用窗口定向 listen：顶层 listen 是 EventTarget.Any，会把 emitTo 别的辅助窗口的投影也收进来；部分注册失败时撤销已成功的那部分，不留没有 unlisten 句柄的半套监听
   const listenResults = await Promise.allSettled([
-    appWindow.listen<AuxEnvelope<DesktopLyricProjection>>(AUX_EVENTS.bootstrap, event => applyEnvelope(event.payload)),
-    appWindow.listen<AuxEnvelope<DesktopLyricProjection>>(AUX_EVENTS.state, event => applyEnvelope(event.payload)),
+    listenWindow<AuxEnvelope<DesktopLyricProjection>>(AUX_EVENTS.bootstrap, event => applyEnvelope(event.payload)),
+    listenWindow<AuxEnvelope<DesktopLyricProjection>>(AUX_EVENTS.state, event => applyEnvelope(event.payload)),
     // 隐藏恢复：隐藏期间 WebView 可能暂停过事件投递，收到 shown 主动拉一次完整投影兜底
-    appWindow.listen(AUX_EVENTS.shown, () => {
-      void emitTo('main', AUX_EVENTS.ready, { role: 'desktopLyric' })
+    listenWindow(AUX_EVENTS.shown, () => {
+      void emitToWindow('main', AUX_EVENTS.ready, { role: 'desktopLyric' })
     }),
   ])
   const granted = listenResults
@@ -292,7 +292,7 @@ onMounted(async () => {
   const sendReady = () => {
     if (disposed || projection.value !== null || readyAttempts >= 10) return
     readyAttempts += 1
-    void emitTo('main', AUX_EVENTS.ready, { role: 'desktopLyric' })
+    void emitToWindow('main', AUX_EVENTS.ready, { role: 'desktopLyric' })
     setTimeout(sendReady, 1000)
   }
   sendReady()

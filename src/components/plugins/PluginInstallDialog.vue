@@ -5,8 +5,8 @@
 //
 // 功能清单逐条列出而不是只列有的：没有的那些划掉更能说明"这个插件不支持它"，用户装完之后发现某个 Tab 不见了才回来找原因，成本高得多。
 
-import { computed } from 'vue'
-
+import { computed, ref } from 'vue'
+import { useDialogBehavior } from '@/composables/useDialogBehavior'
 import type { InstallPreview, PluginCapabilities } from '@/services/pluginHost'
 
 const props = defineProps<{
@@ -17,6 +17,15 @@ const emit = defineEmits<{
   confirm: []
   cancel: []
 }>()
+
+const dialogRef = ref<HTMLElement | null>(null)
+const cancelButtonRef = ref<HTMLButtonElement | null>(null)
+const { onDialogKeydown } = useDialogBehavior({
+  open: () => props.preview !== null,
+  onCancel: () => emit('cancel'),
+  dialogRef,
+  initialFocusRef: cancelButtonRef,
+})
 
 /** 能力位与它对用户意味着什么。顺序即展示顺序，搜索排头因为它是底线能力 */
 const CAPABILITY_LABELS: [keyof PluginCapabilities, string][] = [
@@ -86,8 +95,16 @@ const accountWarning = computed(() => {
 <template>
   <Teleport to="body">
     <Transition name="install-dialog">
-      <div class="query-mask" v-if="preview" @click.self="emit('cancel')">
-        <section class="query-dialog" role="dialog" aria-modal="true">
+      <div class="query-mask" v-if="preview" @pointerdown.self="emit('cancel')">
+        <section
+          ref="dialogRef"
+          class="query-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="install-dialog-title"
+          aria-describedby="install-dialog-identity"
+          @keydown="onDialogKeydown"
+        >
           <header class="query-header">
             <div class="query-tag">
               <span>SYS</span>
@@ -95,7 +112,7 @@ const accountWarning = computed(() => {
             </div>
             <div class="query-heading">
               <span>PLUGIN INSTALL</span>
-              <h2>{{ title }}</h2>
+              <h2 id="install-dialog-title">{{ title }}</h2>
             </div>
             <div class="query-level">
               <span>QUERY</span>
@@ -105,7 +122,7 @@ const accountWarning = computed(() => {
 
           <div class="query-body">
             <!-- 身份 -->
-            <p class="plugin-identity">
+            <p id="install-dialog-identity" class="plugin-identity">
               {{ preview.displayName }} {{ preview.version }} - {{ preview.author }}
             </p>
             <p class="plugin-desc" v-if="preview.description">{{ preview.description }}</p>
@@ -158,7 +175,7 @@ const accountWarning = computed(() => {
               <span class="status-square"></span>
               <span>AWAITING USER DECISION</span>
             </div>
-            <button class="query-button cancel-button" @click="emit('cancel')">
+            <button ref="cancelButtonRef" class="query-button cancel-button" @click="emit('cancel')">
               <span>01</span>取消
             </button>
             <button class="query-button confirm-button" @click="emit('confirm')">
@@ -217,7 +234,7 @@ const accountWarning = computed(() => {
   }
 
   .query-tag {
-    background: #f5c400;
+    background: $color-warning;
     color: black;
   }
 
@@ -299,7 +316,7 @@ const accountWarning = computed(() => {
   li {
     padding: 3px 8px;
     background: white;
-    border-left: 3px solid #f5c400;
+    border-left: 3px solid $color-warning;
     font: 12px $font-en-title;
 
     & + li {
@@ -344,15 +361,15 @@ const accountWarning = computed(() => {
 .overwrite {
   margin: 16px 0 0;
   padding: 8px 10px;
-  background: rgba(245, 196, 0, 0.18);
-  border-left: 3px solid #f5c400;
+  background: rgba($color-warning, 0.18);
+  border-left: 3px solid $color-warning;
   font: 12px $font-cn-bold;
 }
 
 .query-note-area {
   flex-shrink: 0;
   padding: 10px 16px;
-  background: #c42b1c;
+  background: $color-danger;
   color: white;
 
   // 认证通过就不是警告色，别把正常状态也涂成红的
@@ -414,11 +431,12 @@ const accountWarning = computed(() => {
     }
   }
 
+  // 取消是不做任何更改的安全默认选项，浅色底用中性黑白反转
   .cancel-button {
-    color: #c42b1c;
+    color: black;
 
     &:hover {
-      background: #c42b1c;
+      background: black;
       color: white;
     }
   }
@@ -428,7 +446,7 @@ const accountWarning = computed(() => {
     color: #b26a00;
 
     &:hover {
-      background: #f5c400;
+      background: $color-warning;
       color: black;
     }
   }

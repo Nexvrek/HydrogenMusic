@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { getSettings, updateSettings } from '@/services/tauriCommands'
+import { listenTauri, SETTINGS_CHANGED_EVENT } from '@/services/tauriEvents'
 import type { AppSettings, VersionedSettings } from '@/types/settings'
 import { setFrontendFileLogging, errorFileLog } from '@/utils/debug'
 import { useNoticeStore } from '@/stores/noticeStore'
@@ -88,7 +88,7 @@ export const useSettingsStore = defineStore('settings', () => {
   /** 启动时加载设置，main.ts bootstrap 专用 */
   async function hydrate() {
     try {
-      applyVersioned(await invoke<VersionedSettings>('get_settings'))
+      applyVersioned(await getSettings())
     } catch (e) {
       // 加载失败时保持默认值继续启动，不阻塞挂载。
       // 但静默重置等于用户设置凭空消失：通知 + err 日志让这件事可见可排查
@@ -100,7 +100,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   /** 部分更新：只传要改的字段 */
   async function update(patch: Partial<AppSettings>) {
-    applyVersioned(await invoke<VersionedSettings>('update_settings', { patch }))
+    applyVersioned(await updateSettings(patch))
   }
 
   // 跨窗口设置同步：Rust update_settings 落盘后广播 settings-changed（托盘菜单/悬浮窗关闭等 Rust 侧修改也走同一广播），本窗口回填。发起窗口以命令返回值为准，广播重复 apply 幂等。守卫 Tauri runtime：vitest 环境无原生层
@@ -112,7 +112,7 @@ export const useSettingsStore = defineStore('settings', () => {
     w.__settings_changed_unlisten?.()
     // 注册代次：HMR 在旧 listen Promise 未 resolve 时重建 store 的话，旧注册的 unlisten 句柄拿不到会永久泄漏，过期 resolve 立即自清理
     const listenGen = (w.__settings_changed_gen = (w.__settings_changed_gen ?? 0) + 1)
-    void listen<VersionedSettings>('settings-changed', (ev) => {
+    void listenTauri<VersionedSettings>(SETTINGS_CHANGED_EVENT, (ev) => {
       applyVersioned(ev.payload)
     }).then(unlisten => {
       if (w.__settings_changed_gen !== listenGen) {

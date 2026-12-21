@@ -4,16 +4,19 @@
 // 交棒那一下是同步的：先 finishTask 收摊下载任务，紧接着 importOfflineMvVideo 建新任务，两者在同一个同步块里，Vue 批量更新后 UI 只会看到最终状态，不会闪。
 //
 // taskId 一号三用：Rust 侧的进度事件路由键、取消 id、以及任务表的代次。
-import { invoke } from '@tauri-apps/api/core'
-import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { cancelExternalVideo, downloadExternalVideo, type VideoCandidate } from '@/services/tauriCommands'
 import { importOfflineMvVideo } from '@/services/offlineMvImport'
+import {
+  EXTERNAL_VIDEO_PROGRESS_EVENT,
+  listenTauri,
+  type UnlistenFn,
+} from '@/services/tauriEvents'
 import {
   useOfflineMvImportStore,
   type OfflineMvImportTarget,
 } from '@/stores/offlineMvImportStore'
 import { useNoticeStore } from '@/stores/noticeStore'
 import { debugFileLog, errorFileLog } from '@/utils/debug'
-import type { VideoCandidate } from '@/services/tauriCommands'
 
 /** 与 Rust 侧 external_video.rs 的 CANCELED 常量对应，取消不是失败 */
 const CANCELED = 'EXTERNAL_VIDEO_CANCELED'
@@ -60,7 +63,7 @@ export async function importOfflineMvFromUrl(
     receivedBytes: 0,
     error: null,
     cancel: () => {
-      void invoke('cancel_external_video', { taskId })
+      void cancelExternalVideo(taskId)
     },
   })
   // 点完候选面板就关了，进度在 MV 编辑面板里，不说一声用户会以为什么都没发生
@@ -69,7 +72,7 @@ export async function importOfflineMvFromUrl(
 
   let unlisten: UnlistenFn | null = null
   try {
-    unlisten = await listen<ProgressPayload>('external-video-progress', event => {
+    unlisten = await listenTauri<ProgressPayload>(EXTERNAL_VIDEO_PROGRESS_EVENT, event => {
       if (event.payload.taskId !== taskId) return
       const total = event.payload.totalBytes
       // 对方不报 Content-Length 时算不出百分比，字节数顶上，避免进度条停在 0 装死
@@ -80,8 +83,11 @@ export async function importOfflineMvFromUrl(
       importStore.updateProgress(t, taskId, 'downloading', percent, event.payload.receivedBytes)
     })
 
-    const path = await invoke<string>('download_external_video', {
-      request: { taskId, url: candidate.url, filename: t.title, kind: candidate.kind },
+    const path = await downloadExternalVideo({
+      taskId,
+      url: candidate.url,
+      filename: t.title,
+      kind: candidate.kind,
     })
     if (!importStore.isCurrent(t, taskId)) return // 已取消或被替换，落地的文件留在下载目录里
 

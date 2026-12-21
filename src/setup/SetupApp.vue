@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 安装管理器的根组件：拿 bootstrap、收阶段事件、按状态机切页；先 listen 再 bootstrap，更新模式 Rust 早就在跑，事件与快照都要接住，阶段状态按 state 幂等套用，不按事件做 transition
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import type { UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@/services/tauriEvents'
 import { doneActions, failureActions, transition, type Page } from './flow'
 import { api, onExitBlocked, onFinished, onStage, type Bootstrap, type Finished, type SetupMode, type StageView } from './protocol'
 import SetupShell from './parts/SetupShell.vue'
@@ -251,11 +251,11 @@ function openLog() {
 
     <template #actions>
       <template v-if="page === 'welcome'">
-        <NumberedButton index="01" label="取消" kind="cancel" @click="close" />
+        <NumberedButton index="01" label="取消" kind="neutral" @click="close" />
         <NumberedButton index="02" label="安装" kind="confirm" @click="begin(false)" />
       </template>
       <template v-else-if="page === 'select'">
-        <NumberedButton index="01" label="取消" kind="cancel" @click="close" />
+        <NumberedButton index="01" label="取消" kind="neutral" @click="close" />
         <NumberedButton index="02" label="卸载" kind="danger" @click="begin(false)" />
       </template>
       <template v-else-if="page === 'running'">

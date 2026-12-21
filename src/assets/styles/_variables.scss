@@ -12,6 +12,11 @@ $color-text-muted: rgba(0, 0, 0, 0.3);
 $color-accent: #00b4d8;
 $color-shadow: rgba(189, 189, 189, 0.1);
 $color-overlay: rgba(0, 0, 0, 0.1);
+// 强调色：破坏性操作用红，深色底文字用亮红保对比度；警告与主确认用黄
+$color-danger: #c42b1c;
+$color-danger-bright: #ff5a48;
+$color-warning: #f5c400;
+$color-warning-light: #eedb4d;
 
 // 字体
 $font-cn-heavy: 'SourceHanSansCN-Heavy', sans-serif;

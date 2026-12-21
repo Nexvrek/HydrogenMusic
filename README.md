@@ -5,6 +5,12 @@
   <p align="center">
     <a href="https://www.bilibili.com/video/BV1gG4y1c7f4">原版 Hydrogen-Music</a> 的二创重构版
   </p>
+  <p align="center">
+    <img src="docs/screenshots/player.png" alt="播放器界面">
+  </p>
+  <p align="center">
+    <img src="docs/screenshots/player-lyrics.png" alt="歌词界面">
+  </p>
 </div>
 ## 关于这个项目
 
@@ -22,7 +28,7 @@
 |---|---|---|
 | 框架 | Electron | **Tauri v2 (Rust)** |
 | 前端 | Vue 3 + JavaScript | **Vue 3 + TypeScript** |
-| 在线播放 | 依赖外部 API 服务 | **交给插件**，本体不含任何平台代码 |
+| 在线播放 | 依赖外部 API 服务 | **交给插件** |
 | 本地音乐 | 有限支持 | **Rust 端扫描 + 元数据解析** |
 | 安装包体积 | ~80MB+ (Electron) | **更轻量** (Tauri) |
 
@@ -42,7 +48,7 @@
 
 ## 插件系统
 
-**本项目本体不含任何在线音乐平台的对接代码**，也不内置、不分发、不索引任何插件。播放器只提供一套受限的插件运行环境：
+**本项目不内置、不分发、不索引任何插件**。播放器只提供一套受限的插件运行环境：
 
 - 插件跑在嵌入式 QuickJS 沙箱里，没有文件系统、没有网络原语、没有定时器
 - 出网必须经宿主转发，且只能连插件在 manifest 里声明的域名（**不支持通配符**，重定向每一跳都会重新校验）
@@ -55,7 +61,7 @@
 
 - **桌面框架**：[Tauri 2](https://v2.tauri.app/) (Rust)
 - **前端**：Vue 3 (Composition API) + TypeScript + Pinia + Vue Router
-- **音频引擎**：Howler.js (HTML5 Audio)
+- **音频引擎**：Rust 原生音频引擎（symphonia + libopus + cpal）
 - **样式**：SCSS（方舟风格色板 + hover-sweep mixin + 自定义滚动条）
 - **构建**：Vite + vue-tsc
 
