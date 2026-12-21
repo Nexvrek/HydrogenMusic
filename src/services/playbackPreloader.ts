@@ -6,10 +6,13 @@ import type { AudioSource } from '@/types/audioSource'
 import { debugFileLog, errorFileLog } from '@/utils/debug'
 
 /**
- * 云端预载的地址多久之后不再接管。各平台播放地址的有效期没有实测记录、插件也不回报，按保守值算：
+ * 云端预载的地址多久之后不再接管。插件给了 expiresAt 时按真实过期时间判，这里只是插件不回报时的兜底假设值：
  * 接管一个已经失效的地址，开头缓冲的那段放得出来，往后要数据时才断，比切歌时多等一下难受得多
  */
 export const PRELOAD_STREAM_TTL_MS = 10 * 60 * 1000
+
+/** 认领到起播、再到引擎建立连接期间的余量：离过期不足这么多就当作已经过期 */
+export const PRELOAD_EXPIRY_SAFETY_MS = 30_000
 
 /** 一份预载迟迟不就绪（网络慢）时最多等多久就去准备下一首。它本身留着继续加载，只是不再挡着后面的 */
 export const PRELOAD_SETTLE_TIMEOUT_MS = 15_000
@@ -98,7 +101,12 @@ export function createPlaybackPreloader(deps: PreloaderDeps): PlaybackPreloader 
   let worker: Promise<void> = Promise.resolve()
 
   function isFresh(entry: ReadyEntry): boolean {
-    return entry.stream === null || deps.now() - entry.preparedAt < PRELOAD_STREAM_TTL_MS
+    if (entry.stream === null) return true
+    const expiresAt = entry.stream.expiresAt
+    if (typeof expiresAt === 'number' && Number.isFinite(expiresAt) && expiresAt > 0) {
+      return deps.now() < expiresAt - PRELOAD_EXPIRY_SAFETY_MS
+    }
+    return deps.now() - entry.preparedAt < PRELOAD_STREAM_TTL_MS
   }
 
   function startEntry(track: Track, key: string): Entry {
@@ -146,6 +154,8 @@ export function createPlaybackPreloader(deps: PreloaderDeps): PlaybackPreloader 
       }
       // 已经备好的不再发：引擎那份还在（无缝预排另开一路，不拿它），重发只是多一趟命令
       if (entry.status !== 'ready' || entry.prepared) continue
+      // 取流回来就已经过期（或排队等到过期）：别拿失效地址去排引擎，下次 sync 会按过期删掉重取
+      if (!isFresh(entry)) continue
       const preparing = deps.prepareStandby(entry.source, entry.stream?.br ?? null, order)
       // 就绪的记账挂在预载本身上而不是下面的等待上：等超时了去准备下一首，这一首晚些就绪照样算数
       const target: ReadyEntry = entry

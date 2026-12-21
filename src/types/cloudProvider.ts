@@ -82,6 +82,8 @@ export interface StreamInfo {
   size: number | null
   /** 服务端实际给出的音质档位，跟请求的档位会不一样：账号权限不够时平台会静默降到低一档，只显示请求值等于界面在说一件没发生的事。插件给不出就退回显示请求值 */
   level: string | null
+  /** 播放地址过期时间（epoch ms）。插件拿得到就给；缺失或 null 时按 PRELOAD_STREAM_TTL_MS 兜底 */
+  expiresAt?: number | null
 }
 
 /** 插件取流时明确说这首放不了，并给出原因（契约级别 6 的 resolveStream，比如账号没有播放权限）。与 null 的区别：null 是插件也说不清，宿主只能报"无法播放"；这里有话可说，宿主把原因原样告诉用户 */

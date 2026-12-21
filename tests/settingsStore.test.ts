@@ -2,12 +2,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { AppSettings } from '@/types/settings'
 
+const eventMocks = vi.hoisted(() => ({
+  listen: vi.fn(),
+}))
+
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
+}))
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: eventMocks.listen,
 }))
 
 import { invoke } from '@tauri-apps/api/core'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { resetTauriSingletonListenersForTest } from '@/services/tauriEvents'
 
 const invokeMock = vi.mocked(invoke)
 
@@ -53,6 +61,7 @@ function versioned(revision: number, overrides: Partial<AppSettings> = {}) {
 }
 
 beforeEach(() => {
+  resetTauriSingletonListenersForTest()
   setActivePinia(createPinia())
   vi.clearAllMocks()
 })
@@ -90,6 +99,43 @@ describe('settingsStore 模糊设置', () => {
     await store.update({ coverBlur: false })
 
     expect(store.coverBlur).toBe(true)
+  })
+})
+
+describe('settingsStore 跨窗口监听', () => {
+  it('同窗口重建 store 两次：旧 handler 失效、旧 unlisten 被调、window 不残留哨兵键', async () => {
+    const win: Record<string, unknown> = { __TAURI_INTERNALS__: {} }
+    vi.stubGlobal('window', win)
+    const handlers: Array<(event: { payload: unknown }) => void> = []
+    const unlisten1 = vi.fn()
+    const unlisten2 = vi.fn()
+    eventMocks.listen.mockImplementation(async (_event: string, handler: (event: { payload: unknown }) => void) => {
+      handlers.push(handler)
+      return handlers.length === 1 ? unlisten1 : unlisten2
+    })
+    try {
+      setActivePinia(createPinia())
+      const first = useSettingsStore()
+      await new Promise(resolve => setTimeout(resolve, 0))
+
+      setActivePinia(createPinia())
+      const second = useSettingsStore()
+      await new Promise(resolve => setTimeout(resolve, 0))
+
+      expect(unlisten1).toHaveBeenCalledTimes(1)
+      expect(Object.keys(win)).toEqual(['__TAURI_INTERNALS__'])
+
+      // 第一次重建前的 handler 已被作废：即使被调用也不改 state
+      handlers[0]({ payload: versioned(2, { coverBlur: true }) })
+      expect(first.coverBlur).toBe(false)
+      expect(second.coverBlur).toBe(false)
+
+      handlers[1]({ payload: versioned(3, { coverBlur: true }) })
+      expect(second.coverBlur).toBe(true)
+    } finally {
+      resetTauriSingletonListenersForTest()
+      vi.unstubAllGlobals()
+    }
   })
 })
 

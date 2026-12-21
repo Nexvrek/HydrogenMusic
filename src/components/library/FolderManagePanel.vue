@@ -150,6 +150,19 @@ function confirmRemoveFolder() {
   if (pending) void library.removeFolder(pending.path)
 }
 
+// 单曲移除与歌曲行“从列表移除”同一条提醒规则：波及歌单时在动作发生时告知影响面与恢复路径
+function removeExtraFile(path: string) {
+  const key = windowsPathKey(path)
+  const target = library.tracks.find(t => t.source === 'local' && windowsPathKey(t.filePath) === key)
+  const affected = target
+    ? playlistStore.countContaining(trackKey(target)) + (like.isLiked(target) ? 1 : 0)
+    : 0
+  library.removeExtraFile(path)
+  if (affected > 0) {
+    notice.push(`已从音乐库移除，它也会从 ${affected} 个歌单中消失（重新添加同一文件可恢复）`)
+  }
+}
+
 const removeFolderMessage = computed(() => {
   const pending = pendingRemoveFolder.value
   if (!pending) return ''
@@ -274,7 +287,7 @@ function baseName(path: string): string {
           <!-- 音符图标（区别于文件夹行） -->
           <svg class="folder-icon" viewBox="0 0 1024 1024"><path d="M682.666667 128v426.666667a128 128 0 1 0 42.666666 95.573333V298.666667h128V128h-170.666666z m-128 512a170.666667 170.666667 0 1 1-42.666667-112.64V170.666667h256v85.333333h-128v384h-85.333333z" fill="currentColor"></path></svg>
           <span class="folder-path">{{ baseName(entry) }} <span class="path-dim">{{ entry }}</span></span>
-          <button class="remove-btn" @click="library.removeExtraFile(entry)">−</button>
+          <button class="remove-btn" @click="removeExtraFile(entry)">−</button>
         </div>
       </div>
       <p class="section-empty" v-else>没有单独添加的文件</p>

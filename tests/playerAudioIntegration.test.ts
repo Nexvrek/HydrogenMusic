@@ -12,13 +12,17 @@ type Call = { cmd: string; args: Record<string, unknown> }
 const bus = vi.hoisted(() => ({
   calls: [] as Array<{ cmd: string; args: Record<string, unknown> }>,
   route: null as ((event: { payload: unknown }) => void) | null,
+  prepareGate: null as Promise<void> | null,
 }))
 
 vi.mock('@tauri-apps/api/core', () => ({
   convertFileSrc: (p: string) => `asset://${p}`,
   invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
     bus.calls.push({ cmd, args })
-    if (cmd === 'audio_prepare') return true
+    if (cmd === 'audio_prepare') {
+      if (bus.prepareGate) await bus.prepareGate
+      return true
+    }
     return {}
   }),
 }))
@@ -32,17 +36,21 @@ vi.mock('@tauri-apps/api/event', () => ({
 const cloudStub = vi.hoisted(() => {
   const calls: string[] = []
   const extraUrls = new Map<string, string[]>()
+  const extraExpiresAt = new Map<string, number>()
   return {
     calls,
     extraUrls,
+    extraExpiresAt,
     resolve(id: string) {
       calls.push(id)
+      const expiresAt = extraExpiresAt.get(id)
       return {
         url: extraUrls.get(id)?.shift() ?? `https://cdn/${id}`,
         br: 320000,
         type: 'mp3',
         size: null,
         level: 'standard',
+        ...(expiresAt === undefined ? {} : { expiresAt }),
       }
     },
   }
@@ -129,8 +137,10 @@ async function reset() {
   audio.releaseStandbys(new Map())
   await flush()
   bus.calls.length = 0
+  bus.prepareGate = null
   cloudStub.calls.length = 0
   cloudStub.extraUrls.clear()
+  cloudStub.extraExpiresAt.clear()
 }
 
 describe('playerStore ↔ 音频层接线（真对真）', () => {
@@ -310,6 +320,77 @@ describe('播放预载接线（真对真）', () => {
       (call.cmd === 'audio_release_prepared' && !(call.args.keep as { key: string }[]).some(kept => kept.key === 'https://cdn/b'))
       || (call.cmd === 'audio_drop_prepared' && call.args.key === 'https://cdn/b'))
     expect(releasedBefore).toBe(false)
+  })
+
+  it('云端：带 expiresAt 且仍在安全余量之外的预载照常认领，起播前不被放掉', async () => {
+    cloudStub.extraExpiresAt.set('b', Date.now() + 60_000)
+    const player = usePlayerStore()
+    await player.setQueue([cloudTrack('a'), cloudTrack('b')], 0)
+    await flush()
+    sound()
+    await nextTick()
+    await flush()
+    expect(sent('audio_prepare').map(call => call.args.source)).toContainEqual({ kind: 'url', url: 'https://cdn/b' })
+    bus.calls.length = 0
+
+    await player.playNext({ kind: 'user-transport', surface: 'main-player' })
+    await flush()
+    const playAt = bus.calls.findIndex(call => call.cmd === 'audio_play')
+    expect(bus.calls[playAt].args.source).toEqual({ kind: 'url', url: 'https://cdn/b' })
+    expect(bus.calls.slice(0, playAt).some(call =>
+      (call.cmd === 'audio_release_prepared' && !(call.args.keep as { key: string }[]).some(kept => kept.key === 'https://cdn/b'))
+      || (call.cmd === 'audio_drop_prepared' && call.args.key === 'https://cdn/b'))).toBe(false)
+    expect(cloudStub.calls.filter(id => id === 'b')).toHaveLength(1)
+  })
+
+  it('云端：预载地址已进过期安全余量时不认领，切歌退回正常取流', async () => {
+    cloudStub.extraExpiresAt.set('b', Date.now() + 5_000)
+    cloudStub.extraUrls.set('b', ['https://cdn/b-old', 'https://cdn/b-fresh'])
+    const player = usePlayerStore()
+    await player.setQueue([cloudTrack('a'), cloudTrack('b')], 0)
+    await flush()
+    sound()
+    await nextTick()
+    await flush()
+    expect(sent('audio_prepare').map(call => call.args.source)).not.toContainEqual({ kind: 'url', url: 'https://cdn/b-old' })
+    expect(cloudStub.calls.filter(id => id === 'b')).toHaveLength(1)
+    bus.calls.length = 0
+
+    await player.playNext({ kind: 'user-transport', surface: 'main-player' })
+    await flush()
+    expect(cloudStub.calls.filter(id => id === 'b')).toHaveLength(2)
+    expect(sent('audio_play').at(-1)?.args.source).toEqual({ kind: 'url', url: 'https://cdn/b-fresh' })
+  })
+
+  it('预载就绪延后到多个微任务：预排只在备好后发一次，不重复排同一首', async () => {
+    const player = usePlayerStore()
+    let releasePrepare: () => void = () => {}
+    bus.prepareGate = new Promise<void>(resolve => { releasePrepare = resolve })
+    await player.setQueue([t('a'), t('b'), t('c')], 0)
+    await flush()
+    sound()
+    for (let i = 0; i < 4; i += 1) {
+      await nextTick()
+      await flush()
+    }
+    expect(sent('audio_prepare').map(call => call.args.source)).toContainEqual({ kind: 'file', path: 'C:\\music\\b.flac' })
+    const armedForB = () => sent('audio_arm_next').filter(call => {
+      const next = call.args.next as { source?: { kind?: string; path?: string } } | null
+      return next?.source?.kind === 'file' && next.source.path === 'C:\\music\\b.flac'
+    })
+    expect(armedForB()).toHaveLength(0)
+
+    releasePrepare()
+    for (let i = 0; i < 6; i += 1) {
+      await nextTick()
+      await flush()
+    }
+    expect(armedForB()).toHaveLength(1)
+    for (let i = 0; i < 6; i += 1) {
+      await nextTick()
+      await flush()
+    }
+    expect(armedForB()).toHaveLength(1)
   })
 
   // 无缝衔接的全链：预载备好下一首 → 预排进引擎 → 引擎越过拼接点报 advanced → 当前曲跟过去，全程不再发 audio_play

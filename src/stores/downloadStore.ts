@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { getProvider, selectedQuality } from '@/services/cloudProviders'
 import { loadAppData, saveAppData } from '@/services/appData'
 import { registerFlush } from '@/services/flushRegistry'
-import { DOWNLOAD_PROGRESS_EVENT, listenTauri } from '@/services/tauriEvents'
+import { DOWNLOAD_PROGRESS_EVENT, listenTauriSingleton } from '@/services/tauriEvents'
 import {
   cancelDownload,
   deleteDownloadedFile,
@@ -13,7 +13,7 @@ import {
   resumeDownload,
 } from '@/services/tauriCommands'
 import { useLibraryStore } from '@/stores/libraryStore'
-import { usePlayerStore } from '@/stores/playerStore'
+import { noReleaseCredential, usePlayerStore, withReleasedFilePath } from '@/stores/playerStore'
 import { useSessionStore } from '@/stores/sessionStore'
 import { trackKey } from '@/utils/trackKey'
 import { buildDownloadFilename } from '@/utils/downloadFilename'
@@ -394,9 +394,11 @@ export const useDownloadStore = defineStore('download', () => {
           task.manifestPresent = false
         }
       }
-      // 路径以 Rust 回执为准（清单里那条才是真被删掉的），事务身份沿用出门时那张凭据：收尾要按它撤自己的释放令牌，别动别的文件正在进行的删除。task.filePath 为空时压根没发起过释放事务，凭据按"不持有令牌"构造（-1，同 releaseLocalFile 对非当前曲的返回）。
+      // 路径以 Rust 回执为准（清单里那条才是真被删掉的），事务身份沿用出门时那张凭据：收尾要按它撤自己的释放令牌，别动别的文件正在进行的删除。task.filePath 为空时压根没发起过释放事务，凭据按不持有令牌构造（同 releaseLocalFile 对非当前曲的返回）。
       // 续不续播由 purgeLocalFile 现读播放意图决定，不看删除发起时的状态
-      if (path) player.purgeLocalFile({ ...(released ?? { wasCurrent: false, gen: -1 }), filePath: path })
+      if (path) {
+        player.purgeLocalFile(released === null ? noReleaseCredential(path) : withReleasedFilePath(released, path))
+      }
       const librarySaved = path ? await library.removeDeletedFile(path) : true
       tasks.value = tasks.value.filter(item => item.taskId !== taskId)
       const tasksSaved = await persist()
@@ -452,22 +454,18 @@ export const useDownloadStore = defineStore('download', () => {
     if (changed) await persist()
     await reconcileCompleted()
 
-    const win = window as unknown as {
-      __download_progress_unlisten?: () => void
-      __download_activity_handler?: () => void
-    }
-    win.__download_progress_unlisten?.()
-    win.__download_progress_unlisten = await listenTauri<DownloadProgressEvent>(DOWNLOAD_PROGRESS_EVENT, event => {
-      const task = tasks.value.find(item => item.taskId === event.payload.taskId)
+    await listenTauriSingleton<DownloadProgressEvent>(DOWNLOAD_PROGRESS_EVENT, 'download', payload => {
+      const task = tasks.value.find(item => item.taskId === payload.taskId)
       if (!task || (task.status !== 'running' && task.status !== 'paused')) return
-      task.receivedBytes = event.payload.receivedBytes
-      task.totalBytes = event.payload.totalBytes ?? task.totalBytes
+      task.receivedBytes = payload.receivedBytes
+      task.totalBytes = payload.totalBytes ?? task.totalBytes
       task.progress = task.totalBytes && task.totalBytes > 0
-        ? Math.min(100, event.payload.receivedBytes / task.totalBytes * 100)
+        ? Math.min(100, payload.receivedBytes / task.totalBytes * 100)
         : 0
       lastProgressAt = Date.now()
     })
 
+    const win = window as unknown as { __download_activity_handler?: () => void }
     if (win.__download_activity_handler) {
       document.removeEventListener('pointerdown', win.__download_activity_handler, true)
       document.removeEventListener('keydown', win.__download_activity_handler, true)

@@ -45,20 +45,33 @@ const EXPIRED_RECOVERY_MAX_PER_SESSION = 5
 
 /**
  * 交出去等待删除的本地文件。只冻结身份，不冻结意图与位置，等待期间用户按暂停、按播放、拖进度条都算数，收尾时现读最新状态兑现
+ *
+ * 只有删的是当前曲时才持有释放令牌：令牌是那张冻结自己的身份，收尾只撤得到自己这一张（两个文件的删除事务交错时不能误撤别人的）。删的不是当前曲时没有卸载音频、也没挂令牌，凭据不该持有任何撤销权；借用当时 playGen 会撞上当前曲正在删除、顺手清理另一条非当前记录这种时序，后者收尾会把前者的令牌撤掉
  */
-export interface ReleasedLocalFile {
-  filePath: string
-  wasCurrent: boolean
-  /**
-   * 释放时刻的播放代次，兼作释放令牌的身份。收尾要拿它比对两件事：这张令牌还是不是我的（别的文件的删除事务可能已经挂上了自己的），以及用户有没有在等待期间去播别的（同一个文件在队列里可能还有另一份副本，光比 filePath 挡不住）。
-   *
-   * 删的不是当前曲时是 -1：那种情况没有卸载音频、也没挂令牌，凭据不该持有任何撤销权。给它填当时的 playGen 会撞上"当前曲正在删除、顺手清理另一条非当前记录"这种时序：两张凭据代次相同，后者收尾会把前者的令牌撤掉，等待保护当场失效
-   */
-  gen: number
-}
+export type ReleasedLocalFile =
+  | {
+      readonly filePath: string
+      readonly wasCurrent: false
+      readonly releaseToken?: never
+    }
+  | {
+      readonly filePath: string
+      readonly wasCurrent: true
+      readonly releaseToken: symbol
+      /** 释放时刻的播放代次：用户等待期间已经去播别的（同一个文件在队列里可能还有另一份副本，光比 filePath 挡不住）时迟到的恢复不落地 */
+      readonly playGenAtRelease: number
+    }
 
 /** 不持有释放令牌的凭据（删的不是当前曲，或压根没发起过释放事务） */
-const NO_RELEASE_TOKEN = -1
+export function noReleaseCredential(filePath: string): ReleasedLocalFile {
+  return { filePath, wasCurrent: false }
+}
+
+/** 删除收尾的路径以 Rust 回执为准：持有令牌的凭据保留身份只换路径，其余情况仍是不持令牌的凭据 */
+export function withReleasedFilePath(released: ReleasedLocalFile, filePath: string): ReleasedLocalFile {
+  if (!released.wasCurrent) return noReleaseCredential(filePath)
+  return { ...released, filePath }
+}
 
 export const usePlayerStore = defineStore('player', () => {
   const audio = useAudioPlayer()
@@ -125,6 +138,8 @@ export const usePlayerStore = defineStore('player', () => {
   let playGen = 0
   // 连续失败计数：自动前进链中累计、成功播放清零。达到队列长度=整个队列都放不出来，停止前进（否则 loop/shuffle 模式 playNext→playTrack→playNext 无限递归）
   let failStreak = 0
+  // 当前播放会话的过期恢复回合标记：同一失败回合只自动恢复一次，真正出声（onStarted）、新 playTrack 或用户手动从头重播时清除
+  let expiredRecoveryAttempted = false
   // 用户按上一首时记住出发曲目和位置。顺序模式一路撞到队首仍没有可播项，就回到原曲目原进度保持暂停
   let prevFallback: { track: Track; progress: number } | null = null
   // 当前音频实例尚未 started 时的失败方向。播放键接管上一首候选后切回 next，不重建正在加载的音频
@@ -138,10 +153,13 @@ export const usePlayerStore = defineStore('player', () => {
   let deferredCurrentSnapshot: Track | null = null
   // 熔断触发标记（UI 播放键红震消费；成功播放自动清除）
   const playError = ref(false)
-  // 准备任务 token（灰歌核对或 URL 解析）：带代次+曲目身份的所有权标记。
+  // 准备任务 token（灰歌核对、URL 解析或释放文件）：带代次+曲目身份的所有权标记。
   // 旧请求完成时只有持有同一 token 才能清理，主动作废路径同步撤销自己的 token，不会像裸 boolean 那样 gen 切换后旧任务返回时无人清理导致永久 true。
   // 当前清理只比对 gen（每个播放代次最多一个准备任务）。如果将来同一代次内有并发准备（备用源解析/流地址刷新），需要同时比对 trackKey+kind 防旧阶段清掉新阶段 token
-  const preparingTask = ref<{ gen: number; trackKey: string; kind: 'verify' | 'stream' | 'release' } | null>(null)
+  type PreparingTask =
+    | { gen: number; trackKey: string; kind: 'verify' | 'stream' }
+    | { gen: number; trackKey: string; kind: 'release'; releaseToken: symbol }
+  const preparingTask = ref<PreparingTask | null>(null)
   const resolvingStream = computed(() => preparingTask.value !== null)
   // "正在为出声做准备"：release 是等 Rust 把文件删掉，跟播放准备不是一回事，拿它当准备信号会让纯暂停展示的本地曲在删除等待期去读文件做 BPM 分析
   const preparingPlayback = computed(() => {
@@ -354,6 +372,7 @@ export const usePlayerStore = defineStore('player', () => {
   ) {
     const userIntent = isUserDriven(origin)
     const gen = ++playGen
+    expiredRecoveryAttempted = false
     // 从发起到出声的耗时记进 play-started，切歌间隔（取流、加载、后台预载接没接上）都看这一个数
     const requestedAt = performance.now()
     activeFailureDirection = failureDirection
@@ -430,8 +449,6 @@ export const usePlayerStore = defineStore('player', () => {
       }
     }
     let started = false
-    // 本失败回合是否已经自动恢复过一次（只在真正出声 onStarted 或新 playTrack 后清除）
-    let expiredRecoveryAttempted = false
     // 单次播放会话（这次 playTrack 起）累计自动恢复次数，防止过期地址无限循环
     let expiredRecoveryCount = 0
     const recoverExpiredStream = (failure: PlaybackFailure): boolean => {
@@ -1315,8 +1332,10 @@ export const usePlayerStore = defineStore('player', () => {
         // 这条重播分支不经 playTrack，意图得自己提交。只在确定要重播时提交：放在函数入口的话，"整队都播不了直接 return"那些分支会留下"界面显示播放、实际没有声音"，用户再按一下还被解释成暂停
         if (userInitiated) commitUserPlayIntent()
         // 自动重播（single 自然结束）继承当前意图：MV 压着的时候不能自己响起来
-        if (audio.hasTrack.value) audio.seek(0, desiredPlaying.value)
-        else if (resolvingStream.value) markReplayFromStart()
+        if (audio.hasTrack.value) {
+          if (userInitiated) expiredRecoveryAttempted = false
+          audio.seek(0, desiredPlaying.value)
+        } else if (resolvingStream.value) markReplayFromStart()
         else {
           const current = currentTrack.value
           if (current) await playTrack(current, 0, origin, 'next')
@@ -1449,8 +1468,10 @@ export const usePlayerStore = defineStore('player', () => {
     if (currentDetachedFromSource.value) {
       // 下面几条重播分支不经 playTrack，意图得自己提交；只在确定要重播时提交，免得"找不到可播目标"的早退留下"界面播放、实际没声音"
       if (userInitiated) commitUserPlayIntent()
-      if (audio.hasTrack.value) audio.seek(0, desiredPlaying.value)
-      else if (resolvingStream.value) markReplayFromStart()
+      if (audio.hasTrack.value) {
+        if (userInitiated) expiredRecoveryAttempted = false
+        audio.seek(0, desiredPlaying.value)
+      } else if (resolvingStream.value) markReplayFromStart()
       else {
         const current = currentTrack.value
         if (current) await playTrack(current, 0, origin, 'next')
@@ -1467,6 +1488,7 @@ export const usePlayerStore = defineStore('player', () => {
       } else {
         if (userInitiated) commitUserPlayIntent()
         if (audio.hasTrack.value) {
+          if (userInitiated) expiredRecoveryAttempted = false
           audio.seek(0, desiredPlaying.value)
         } else {
           const current = currentTrack.value
@@ -1491,6 +1513,7 @@ export const usePlayerStore = defineStore('player', () => {
         } else {
           if (userInitiated) commitUserPlayIntent()
           if (audio.hasTrack.value) {
+            if (userInitiated) expiredRecoveryAttempted = false
             audio.seek(0, desiredPlaying.value)
           } else {
             const current = currentTrack.value
@@ -1768,23 +1791,23 @@ export const usePlayerStore = defineStore('player', () => {
   function freezeLocalFile(filePath: string): ReleasedLocalFile {
     const current = currentTrack.value
     const wasCurrent = current?.source === 'local' && current.filePath === filePath
-    if (!wasCurrent) return { filePath, wasCurrent, gen: NO_RELEASE_TOKEN }
+    if (!wasCurrent) return noReleaseCredential(filePath)
     // 逻辑位置优先：audio.stop 后 audio.progress 清零，pendingSeek 才是加载中的真实目标
     const at = pendingSeek.value ?? audio.progress.value
     const gen = ++playGen
-    preparingTask.value = { gen, trackKey: trackKey(current), kind: 'release' }
+    const releaseToken = Symbol('release')
+    preparingTask.value = { gen, trackKey: trackKey(current), kind: 'release', releaseToken }
     audio.stop()
     pendingSeek.value = at > 0 ? at : null
     // stop 把进度清零了，不 prime 的话进度条会在等待期间掉到 0、恢复时再跳回来
     audio.primeDisplay(at, current.duration)
-    return { filePath, wasCurrent, gen }
+    return { filePath, wasCurrent: true, releaseToken, playGenAtRelease: gen }
   }
 
   /** 收尾时撤掉自己那张释放令牌：别人（更新的准备任务、别的文件的删除事务）的不许碰 */
-  function clearReleaseToken(gen: number) {
-    if (gen === NO_RELEASE_TOKEN) return
+  function clearReleaseToken(releaseToken: symbol) {
     const task = preparingTask.value
-    if (task && task.kind === 'release' && task.gen === gen) preparingTask.value = null
+    if (task && task.kind === 'release' && task.releaseToken === releaseToken) preparingTask.value = null
   }
 
   /**
@@ -1794,8 +1817,8 @@ export const usePlayerStore = defineStore('player', () => {
    */
   function restoreReleasedLocalFile(released: ReleasedLocalFile) {
     if (!released.wasCurrent) return
-    clearReleaseToken(released.gen)
-    if (playGen !== released.gen) return
+    clearReleaseToken(released.releaseToken)
+    if (playGen !== released.playGenAtRelease) return
     const current = currentTrack.value
     if (!current || current.source !== 'local' || current.filePath !== released.filePath) return
     const at = pendingSeek.value ?? 0
@@ -1816,7 +1839,7 @@ export const usePlayerStore = defineStore('player', () => {
    */
   function purgeLocalFile(released: ReleasedLocalFile) {
     const { filePath } = released
-    clearReleaseToken(released.gen)
+    if (released.wasCurrent) clearReleaseToken(released.releaseToken)
     const oldList = [...activeQueue.value]
     const oldCurrent = currentTrack.value
     const oldIndex = currentIndex.value
@@ -1906,8 +1929,10 @@ export const usePlayerStore = defineStore('player', () => {
         // 点播当前这条 = 从头重播，与按上一首同属用户播放动作，不是"点名要听这首"。
         // 归成传输键那一类，失败时才不会多弹一条通知
         commitUserPlayIntent()
-        if (audio.hasTrack.value) audio.seek(0, true)
-        else if (resolvingStream.value) markReplayFromStart()
+        if (audio.hasTrack.value) {
+          expiredRecoveryAttempted = false
+          audio.seek(0, true)
+        } else if (resolvingStream.value) markReplayFromStart()
         else await playTrack(selected, 0, { kind: 'user-transport', surface }, 'next')
         seekVersion.value++
         return

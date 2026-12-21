@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { getSettings, updateSettings } from '@/services/tauriCommands'
-import { listenTauri, SETTINGS_CHANGED_EVENT } from '@/services/tauriEvents'
+import { listenTauriSingleton, SETTINGS_CHANGED_EVENT } from '@/services/tauriEvents'
 import type { AppSettings, VersionedSettings } from '@/types/settings'
 import { setFrontendFileLogging, errorFileLog } from '@/utils/debug'
 import { useNoticeStore } from '@/stores/noticeStore'
@@ -105,21 +105,8 @@ export const useSettingsStore = defineStore('settings', () => {
 
   // 跨窗口设置同步：Rust update_settings 落盘后广播 settings-changed（托盘菜单/悬浮窗关闭等 Rust 侧修改也走同一广播），本窗口回填。发起窗口以命令返回值为准，广播重复 apply 幂等。守卫 Tauri runtime：vitest 环境无原生层
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
-    const w = window as unknown as {
-      __settings_changed_unlisten?: () => void
-      __settings_changed_gen?: number
-    }
-    w.__settings_changed_unlisten?.()
-    // 注册代次：HMR 在旧 listen Promise 未 resolve 时重建 store 的话，旧注册的 unlisten 句柄拿不到会永久泄漏，过期 resolve 立即自清理
-    const listenGen = (w.__settings_changed_gen = (w.__settings_changed_gen ?? 0) + 1)
-    void listenTauri<VersionedSettings>(SETTINGS_CHANGED_EVENT, (ev) => {
-      applyVersioned(ev.payload)
-    }).then(unlisten => {
-      if (w.__settings_changed_gen !== listenGen) {
-        unlisten()
-        return
-      }
-      w.__settings_changed_unlisten = unlisten
+    void listenTauriSingleton<VersionedSettings>(SETTINGS_CHANGED_EVENT, 'settings', payload => {
+      applyVersioned(payload)
     })
   }
 

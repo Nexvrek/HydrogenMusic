@@ -17,7 +17,7 @@ import { usePluginRegistryStore } from '@/stores/pluginRegistryStore'
 import { useUpdaterStore } from '@/stores/updaterStore'
 import { flushAll } from '@/services/flushRegistry'
 import { exitApp } from '@/services/tauriCommands'
-import { APP_FLUSH_EXIT_EVENT, listenTauri } from '@/services/tauriEvents'
+import { APP_FLUSH_EXIT_EVENT, listenTauriSingleton } from '@/services/tauriEvents'
 import { startOverlayProjection } from '@/services/overlayProjection'
 import { installPlayerWindowModeListeners } from '@/services/playerWindowMode'
 import { DEBUG, debugFileLog, errorFileLog } from '@/utils/debug'
@@ -56,10 +56,8 @@ async function bootstrap() {
   app.use(pinia)
   app.use(router)
 
-  // 退出监听必须先于任何启动 I/O 安装：Rust 窗口/托盘已可用，hydrate 期间退出事件不应丢失；unlisten 存 window 全局键，防 HMR 监听叠加
-  const w = window as unknown as { __flush_exit_unlisten?: () => void }
-  w.__flush_exit_unlisten?.()
-  w.__flush_exit_unlisten = await listenTauri(APP_FLUSH_EXIT_EVENT, async () => {
+  // 退出监听必须先于任何启动 I/O 安装：Rust 窗口/托盘已可用，hydrate 期间退出事件不应丢失；同 owner 重注册由单例槽位接管，HMR 不叠加
+  await listenTauriSingleton(APP_FLUSH_EXIT_EVENT, 'exit-flush', async () => {
     // 校验中的 MV 导入任务先同步作废，flush 期间迟到的扫描结果不得再落盘；已进 saving 的候选事务不可撤销，cancelAllTasks 会保留它，flush 排在其后等它写完
     useOfflineMvImportStore(pinia).cancelAllTasks()
     try {

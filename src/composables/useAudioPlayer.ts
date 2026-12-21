@@ -22,7 +22,7 @@ import {
   audioSetVolume,
   audioStop,
 } from '@/services/tauriCommands'
-import { AUDIO_EVENT, listenTauri } from '@/services/tauriEvents'
+import { AUDIO_EVENT, listenTauriSingleton } from '@/services/tauriEvents'
 import type { AudioSource } from '@/types/audioSource'
 import { DEFAULT_PRELOAD_SECONDS } from '@/utils/playbackPreload'
 import { debugFileLog, errorFileLog } from '@/utils/debug'
@@ -151,13 +151,6 @@ let rafId: number | null = null
 let chain: Promise<void> = Promise.resolve()
 let bridged = false
 
-declare global {
-  interface Window {
-    __audio_event_unlisten?: () => void
-    __audio_event_gen?: number
-  }
-}
-
 function send(run: () => Promise<void>, cmd: string, onFail?: () => void) {
   // 失败的接住要挂在最外层：run 同步抛出的话异常出现在 then 的回调里，只接它返回的 Promise 接不住，这条链就一直是 rejected，之后的每一条命令都被跳过，播放从此静默失灵
   chain = chain
@@ -179,24 +172,12 @@ function request<T>(run: () => Promise<T>): Promise<T> {
 function ensureBridge() {
   if (bridged) return
   bridged = true
-  const w = typeof window === 'undefined' ? null : window
-  // HMR 防叠加：模块重载先撤掉旧模块的监听。listen 是异步的，旧代次晚到的注销句柄当场用掉，不入表
-  w?.__audio_event_unlisten?.()
-  const gen = w ? (w.__audio_event_gen = (w.__audio_event_gen ?? 0) + 1) : 0
-  // 包一层再调 listen：它同步抛出的话也落进下面的失败分支，链照样是好的
-  chain = Promise.resolve().then(() => listenTauri<AudioEngineEvent>(AUDIO_EVENT, event => route(event.payload))).then(
-    unlisten => {
-      if (!w) return
-      if (w.__audio_event_gen !== gen) {
-        unlisten()
-        return
-      }
-      w.__audio_event_unlisten = unlisten
-    },
-    (error: unknown) => {
+  // 包一层再调 listen：它同步抛出的话也落进下面的失败分支，链照样是好的；同 owner 重注册由 listenTauriSingleton 接管并自清旧监听
+  chain = Promise.resolve()
+    .then(() => listenTauriSingleton<AudioEngineEvent>(AUDIO_EVENT, 'audio', payload => route(payload)))
+    .catch((error: unknown) => {
       void errorFileLog('audio', 'listen-failed', { error: String(error) })
-    },
-  )
+    })
   // 引擎默认满音量，这边默认 0.8，一启动就对齐。之后直接写 volume ref（不经 setVolume）也会下发
   watch(volume, value => send(() => audioSetVolume(value), 'audio_set_volume'), { immediate: true })
   watch(playing, on => (on ? startTicker() : stopTicker()))

@@ -7,7 +7,7 @@ import {
   getUpdateStatus,
   restartForUpdate,
 } from '@/services/tauriCommands'
-import { listenTauri, UPDATE_STATUS_CHANGED_EVENT } from '@/services/tauriEvents'
+import { listenTauriSingleton, UPDATE_STATUS_CHANGED_EVENT } from '@/services/tauriEvents'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useNoticeStore } from '@/stores/noticeStore'
 import { errorFileLog } from '@/utils/debug'
@@ -234,10 +234,8 @@ export const useUpdaterStore = defineStore('updater', () => {
   }
 
   async function start() {
-    const w = window as unknown as { __updater_unlisten?: () => void }
-    w.__updater_unlisten?.()
-    w.__updater_unlisten = await listenTauri<UpdateStatus>(UPDATE_STATUS_CHANGED_EVENT, event => {
-      acceptStatus(event.payload)
+    await listenTauriSingleton<UpdateStatus>(UPDATE_STATUS_CHANGED_EVENT, 'updater', payload => {
+      acceptStatus(payload)
     })
 
     acceptStatus(await getUpdateStatus<UpdateStatus>())

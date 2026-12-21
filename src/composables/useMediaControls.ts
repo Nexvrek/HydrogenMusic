@@ -3,7 +3,7 @@
 // 任务栏缩略图按钮是另一件事，在 src/platform/useThumbbarEvents.ts
 import { watch, onScopeDispose } from 'vue'
 import { updateMediaControls } from '@/services/tauriCommands'
-import { listenTauri, MEDIA_CONTROLS_EVENT } from '@/services/tauriEvents'
+import { openTauriSingletonListener, MEDIA_CONTROLS_EVENT } from '@/services/tauriEvents'
 import type { usePlayerStore } from '@/stores/playerStore'
 import { trackKey } from '@/utils/trackKey'
 import { debugFileLog, errorFileLog } from '@/utils/debug'
@@ -37,13 +37,6 @@ export type MediaControlsAction =
 
 /** 在响时进度至多隔这么久推一次。系统进度条自己会走，推只是校准，平台层那边还会再节流 */
 const POSITION_PUSH_INTERVAL_MS = 1000
-
-declare global {
-  interface Window {
-    __media_controls_unlisten?: () => void
-    __media_controls_gen?: number
-  }
-}
 
 export interface MediaControlsInput {
   track: Track | null
@@ -180,31 +173,18 @@ export function useMediaControls(player: MediaControlsHost) {
     },
   )
 
-  // HMR 防叠加：listen 是异步的，旧代次晚到的注销句柄当场用掉，不入表
-  const w = window
-  w.__media_controls_unlisten?.()
-  w.__media_controls_unlisten = undefined
-  const gen = (w.__media_controls_gen = (w.__media_controls_gen ?? 0) + 1)
-  void listenTauri<MediaControlsAction>(MEDIA_CONTROLS_EVENT, event => handleMediaControlsAction(player, event.payload)).then(
-    unlisten => {
-      if (w.__media_controls_gen !== gen) {
-        unlisten()
-        return
-      }
-      w.__media_controls_unlisten = unlisten
-    },
-    (error: unknown) => {
-      void errorFileLog('media-controls', 'listen-failed', { error: String(error) })
-    },
+  // 同 owner 重注册由 listenTauriSingleton 接管并自清旧监听；作用域销毁时 close 本次注册，listen 还没回来也会在 resolve 时注销
+  const listener = openTauriSingletonListener<MediaControlsAction>(
+    MEDIA_CONTROLS_EVENT,
+    'media-controls',
+    payload => handleMediaControlsAction(player, payload),
   )
+  void listener.ready.catch((error: unknown) => {
+    void errorFileLog('media-controls', 'listen-failed', { error: String(error) })
+  })
 
   onScopeDispose(() => {
     disposed = true
-    if (w.__media_controls_gen === gen) {
-      w.__media_controls_unlisten?.()
-      w.__media_controls_unlisten = undefined
-      // listen 还没回来的话，回来时看到代次变了当场注销，不留一个已经销毁的实例接着收按钮
-      w.__media_controls_gen = gen + 1
-    }
+    listener.close()
   })
 }

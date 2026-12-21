@@ -1575,6 +1575,220 @@ describe('libraryStore 下载曲目', () => {
   })
 })
 
+// ── 曲库所有权提交矩阵 ──
+//
+// 9 条改库路径都必须推进所有权代次：在途 rescanAll 提交旧快照时被整体作废，不能把期间已删/已改的结果写回。
+// 删除类路径还要按 removalEvents 精确命中，无关目录与无关曲目的在途导入不受牵连
+
+function trackMeta(id: string, path: string) {
+  return { ...parsedMeta, id, filePath: path }
+}
+
+function cachedTrack(id: string, path: string, extra: Record<string, unknown> = {}) {
+  return { ...parsedMeta, id, filePath: path, source: 'local', ...extra }
+}
+
+async function startPendingRescan(library: ReturnType<typeof useLibraryStore>, scanFolders: string[]) {
+  mocks.settings.scanFolders = scanFolders
+  let resolveScan!: (value: ScanPayload) => void
+  const gate = new Promise<ScanPayload>(resolve => { resolveScan = resolve })
+  mocks.scanMusicDirectory.mockReturnValueOnce(gate)
+  const rescan = library.rescanAll()
+  await vi.waitFor(() => expect(mocks.scanMusicDirectory).toHaveBeenCalledTimes(1))
+  return { rescan, resolveScan }
+}
+
+describe('libraryStore 所有权提交矩阵', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    mocks.settings.scanFolders = []
+    mocks.settings.scanBlacklist = []
+    mocks.loadAppData.mockResolvedValue({ status: 'missing' })
+    mocks.scanMusicDirectory.mockResolvedValue(scanOk([]))
+    mocks.getTrackMetadata.mockResolvedValue(metaOk([parsedMeta]))
+  })
+
+  it('scanFolder 新增扫描根作废在途重扫', async () => {
+    const library = useLibraryStore()
+    const { rescan, resolveScan } = await startPendingRescan(library, ['C:\\Music'])
+    mocks.scanMusicDirectory.mockResolvedValueOnce(scanOk([trackMeta('added', 'C:\\Music2\\added.flac')]))
+
+    await library.scanFolder('C:\\Music2')
+    resolveScan(scanOk([trackMeta('ghost', 'C:\\Music\\ghost.flac')]))
+    await rescan
+
+    expect(library.tracks.map(t => t.id)).toEqual(['added'])
+  })
+
+  it('scanFolder 重扫已有扫描根同样作废在途重扫', async () => {
+    const library = useLibraryStore()
+    const { rescan, resolveScan } = await startPendingRescan(library, ['C:\\Music'])
+    mocks.scanMusicDirectory.mockResolvedValueOnce(scanOk([trackMeta('again', 'C:\\Music\\again.flac')]))
+
+    await library.scanFolder('C:\\Music')
+    resolveScan(scanOk([trackMeta('ghost', 'C:\\Music\\ghost.flac')]))
+    await rescan
+
+    expect(library.tracks.map(t => t.id)).toEqual(['again'])
+  })
+
+  it('addFiles 作废在途重扫', async () => {
+    const library = useLibraryStore()
+    const { rescan, resolveScan } = await startPendingRescan(library, ['C:\\Music'])
+    mocks.getTrackMetadata.mockResolvedValueOnce(metaOk([trackMeta('added', 'C:\\dl\\added.flac')]))
+
+    await library.addFiles(['C:\\dl\\added.flac'])
+    resolveScan(scanOk([trackMeta('ghost', 'C:\\Music\\ghost.flac')]))
+    await rescan
+
+    expect(library.tracks.map(t => t.id)).toEqual(['added'])
+  })
+
+  it('importDownloadedFile 作废在途重扫', async () => {
+    const library = useLibraryStore()
+    const { rescan, resolveScan } = await startPendingRescan(library, ['C:\\Music'])
+    mocks.getTrackMetadata.mockResolvedValueOnce(metaOk([trackMeta('down', 'C:\\Music\\down.flac')]))
+
+    await library.importDownloadedFile('C:\\Music\\down.flac', {
+      originSource: 'demo', originTrackId: '1', title: 't', artist: 'a', album: 'al',
+    })
+    resolveScan(scanOk([trackMeta('ghost', 'C:\\Music\\ghost.flac')]))
+    await rescan
+
+    expect(library.tracks.map(t => t.id)).toEqual(['down'])
+  })
+
+  it('verifyTrack 裁决落地作废在途重扫', async () => {
+    const gray = cachedTrack('gray', 'C:\\extra\\gray.flac', { unavailable: 'missing' })
+    mocks.loadAppData.mockResolvedValue({
+      status: 'loaded',
+      data: { tracks: [gray], extraFiles: [], excludedKeys: [] },
+    })
+    const library = useLibraryStore()
+    await library.restore()
+    const { rescan, resolveScan } = await startPendingRescan(library, ['C:\\Music'])
+    mocks.getTrackMetadata.mockResolvedValueOnce(metaOk([trackMeta('gray', 'C:\\extra\\gray.flac')]))
+
+    expect(await library.verifyTrack(library.tracks[0])).toBe('ok')
+    resolveScan(scanOk([trackMeta('ghost', 'C:\\Music\\ghost.flac')]))
+    await rescan
+
+    expect(library.tracks.map(t => t.id)).toEqual(['gray'])
+    expect(library.tracks[0].unavailable).toBeUndefined()
+  })
+
+  it('removeAllUnavailable 作废在途重扫', async () => {
+    const gray = cachedTrack('gray', 'C:\\extra\\gray.flac', { unavailable: 'missing' })
+    const alive = cachedTrack('alive', 'C:\\extra\\alive.flac')
+    mocks.loadAppData.mockResolvedValue({
+      status: 'loaded',
+      data: { tracks: [gray, alive], extraFiles: [], excludedKeys: [] },
+    })
+    const library = useLibraryStore()
+    await library.restore()
+    const { rescan, resolveScan } = await startPendingRescan(library, ['C:\\Music'])
+
+    library.removeAllUnavailable()
+    resolveScan(scanOk([trackMeta('ghost', 'C:\\Music\\ghost.flac')]))
+    await rescan
+
+    expect(library.tracks.map(t => t.id)).toEqual(['alive'])
+  })
+
+  it('removeFolder 顶层根作废在途重扫', async () => {
+    const library = useLibraryStore()
+    const { rescan, resolveScan } = await startPendingRescan(library, ['C:\\Music'])
+
+    await library.removeFolder('C:\\Music')
+    resolveScan(scanOk([trackMeta('ghost', 'C:\\Music\\ghost.flac')]))
+    await rescan
+
+    expect(library.tracks).toHaveLength(0)
+  })
+
+  it('removeFolder 删被父根覆盖的子根作废在途重扫但不误杀子根下的在途导入', async () => {
+    const library = useLibraryStore()
+    const { rescan, resolveScan } = await startPendingRescan(library, ['C:\\Music', 'C:\\Music\\sub'])
+    let resolveMeta!: (result: MetaPayload) => void
+    mocks.getTrackMetadata.mockReturnValueOnce(new Promise<MetaPayload>(resolve => { resolveMeta = resolve }))
+    const importing = library.addFiles(['C:\\Music\\sub\\in.flac'])
+    await Promise.resolve()
+
+    await library.removeFolder('C:\\Music\\sub')
+    resolveMeta(metaOk([trackMeta('in', 'C:\\Music\\sub\\in.flac')]))
+    await importing
+    resolveScan(scanOk([trackMeta('ghost', 'C:\\Music\\ghost.flac')]))
+    await rescan
+
+    expect(library.tracks.map(t => t.id)).toEqual(['in'])
+  })
+
+  it('removeTrack 作废在途重扫', async () => {
+    const one = cachedTrack('one', 'C:\\Music\\one.flac')
+    const other = cachedTrack('other', 'C:\\Music\\other.flac')
+    mocks.loadAppData.mockResolvedValue({
+      status: 'loaded',
+      data: { tracks: [one, other], extraFiles: [], excludedKeys: [] },
+    })
+    const library = useLibraryStore()
+    await library.restore()
+    const { rescan, resolveScan } = await startPendingRescan(library, ['C:\\Music'])
+
+    library.removeTrack('one')
+    resolveScan(scanOk([trackMeta('ghost', 'C:\\Music\\ghost.flac')]))
+    await rescan
+
+    expect(library.tracks.map(t => t.id)).toEqual(['other'])
+  })
+
+  it('removeExtraFile 命中曲目走 remove-track 作废在途重扫', async () => {
+    const track = cachedTrack('x', 'C:\\Music\\x.flac')
+    mocks.loadAppData.mockResolvedValue({
+      status: 'loaded',
+      data: { tracks: [track], extraFiles: [], excludedKeys: [] },
+    })
+    const library = useLibraryStore()
+    await library.restore()
+    const { rescan, resolveScan } = await startPendingRescan(library, ['C:\\Music'])
+
+    library.removeExtraFile('C:\\Music\\x.flac')
+    resolveScan(scanOk([trackMeta('ghost', 'C:\\Music\\ghost.flac')]))
+    await rescan
+
+    expect(library.tracks).toHaveLength(0)
+  })
+
+  it('removeExtraFile 曲目缺席走 remove-extra 作废在途重扫', async () => {
+    mocks.loadAppData.mockResolvedValue({
+      status: 'loaded',
+      data: { tracks: [], extraFiles: ['C:\\Music\\y.flac'], excludedKeys: [] },
+    })
+    const library = useLibraryStore()
+    await library.restore()
+    const { rescan, resolveScan } = await startPendingRescan(library, ['C:\\Music'])
+
+    library.removeExtraFile('C:\\Music\\y.flac')
+    resolveScan(scanOk([trackMeta('ghost', 'C:\\Music\\ghost.flac')]))
+    await rescan
+
+    expect(library.tracks).toHaveLength(0)
+    expect(library.extraFiles).toEqual([])
+  })
+
+  // 库里还没有这条记录时也必须推进代次：在途重扫可能已经扫到这个新文件但尚未提交，跳过提交会把已删文件重新写回库
+  it('removeDeletedFile 对库中不存在的路径仍推进代次，挡住重扫复活', async () => {
+    const library = useLibraryStore()
+    const { rescan, resolveScan } = await startPendingRescan(library, ['C:\\Music'])
+
+    await library.removeDeletedFile('C:\\Music\\new.flac')
+    resolveScan(scanOk([trackMeta('new', 'C:\\Music\\new.flac')]))
+    await rescan
+
+    expect(library.tracks).toHaveLength(0)
+  })
+})
+
 // ── 喜欢视图顺序与建队上下文 ──
 //
 // 两条行为各有一个用户可感知的语义钉在这里：

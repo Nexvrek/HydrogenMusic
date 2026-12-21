@@ -437,7 +437,12 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <p class="panel-error" v-if="credError" role="alert">{{ credError }}</p>
-            </div>
+        </div>
+        <p class="section-hint" v-if="credNotice">{{ credNotice }}</p>
+        <div class="profile-row">
+          <span class="profile-text">解析网页时留下的浏览数据（登录态等）不会自动清除，设置页“清空缓存”也会一并清掉；需要时点右侧按钮</span>
+          <button class="mini-btn" :disabled="credBusy" @click="clearProfile">清除浏览数据</button>
+        </div>
           </div>
         </div>
       </div>

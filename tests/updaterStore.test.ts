@@ -12,11 +12,14 @@ vi.mock('@tauri-apps/api/event', () => ({
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useUpdaterStore, type UpdateStatus } from '@/stores/updaterStore'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { resetTauriSingletonListenersForTest } from '@/services/tauriEvents'
 
 const invokeMock = vi.mocked(invoke)
 const listenMock = vi.mocked(listen)
 
 beforeEach(() => {
+  resetTauriSingletonListenersForTest()
   setActivePinia(createPinia())
   vi.clearAllMocks()
 })
@@ -37,10 +40,6 @@ function statusOf(phase: UpdateStatus['phase'], seq: number): UpdateStatus {
 }
 
 describe('updaterStore 状态代次单调', () => {
-  beforeEach(() => {
-    // store.start() 里的 HMR 防重复挂在 window 上；Node 测试环境补一个空对象
-    vi.stubGlobal('window', {})
-  })
 
   it('旧任务晚到的 Ready 不覆盖更新的 Disabled', async () => {
     const store = useUpdaterStore()
@@ -128,6 +127,38 @@ describe('updaterStore 状态代次单调', () => {
     invokeMock.mockResolvedValueOnce(undefined)
     expect(await store.restartNow()).toBe(true)
     expect(invokeMock).toHaveBeenCalledWith('restart_for_update')
+  })
+
+  it('并发 start() 两次：仅后一次监听生效，前一次 unlisten 被调且 handler 失效', async () => {
+    useSettingsStore().automaticUpdatesEnabled = false
+    const store = useUpdaterStore()
+    const handlers: Array<(event: { payload: UpdateStatus }) => void> = []
+    const unlistens = [vi.fn(), vi.fn()]
+    const gates: Array<() => void> = []
+    listenMock.mockImplementation((_event, handler) => {
+      handlers.push(handler as (event: { payload: UpdateStatus }) => void)
+      const index = handlers.length - 1
+      return new Promise(resolve => {
+        gates[index] = () => resolve(unlistens[index])
+      })
+    })
+    invokeMock.mockImplementation(async cmd => cmd === 'get_update_status' ? statusOf('idle', 1) : null)
+
+    const first = store.start()
+    const second = store.start()
+    expect(handlers).toHaveLength(2)
+
+    gates[0]()
+    await first
+    expect(unlistens[0]).toHaveBeenCalledTimes(1)
+    handlers[0]({ payload: statusOf('checking', 2) })
+    expect(store.status.phase).toBe('idle')
+
+    gates[1]()
+    await second
+    handlers[1]({ payload: statusOf('checking', 3) })
+    expect(store.status.phase).toBe('checking')
+    expect(unlistens[1]).not.toHaveBeenCalled()
   })
 })
 

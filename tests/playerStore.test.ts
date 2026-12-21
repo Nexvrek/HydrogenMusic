@@ -728,6 +728,22 @@ describe('playerStore 队列（TrackKey 身份）', () => {
     void releasedA
   })
 
+  it('非当前曲凭据恢复不碰当前曲的释放令牌', async () => {
+    const player = usePlayerStore()
+    const a = t('a', 'local')
+    const b = t('b', 'local')
+    await player.setQueue([a, b], 0)
+
+    const releasedA = await player.releaseLocalFile(a.filePath)
+    const releasedB = await player.releaseLocalFile(b.filePath)
+    expect(releasedB.wasCurrent).toBe(false)
+
+    player.restoreReleasedLocalFile(releasedB)
+
+    expect(player.resolvingStream).toBe(true) // A 的令牌还在
+    void releasedA
+  })
+
   // 回落只该撤销"被放弃的候选"。前面全是确定播不了的时候当前曲根本没换过人，这时推代次会把出发曲自己在途的解析（乃至它的释放事务）一起作废
   it('前面全播不了时回落，不作废出发曲自己在途的解析', async () => {
     let resolveUrl!: ResolveStream
@@ -798,6 +814,8 @@ describe('playerStore 队列（TrackKey 身份）', () => {
     expect(player.currentTrack?.id).toBe('b')
     const releasedB = await player.releaseLocalFile(b.filePath) // 再删 B：令牌换成 B 的
     expect(player.resolvingStream).toBe(true)
+    if (!releasedA.wasCurrent || !releasedB.wasCurrent) throw new Error('两次冻结当前曲都应持有释放令牌')
+    expect(releasedA.releaseToken).not.toBe(releasedB.releaseToken)
 
     player.restoreReleasedLocalFile(releasedA) // A 的失败回执迟到
 
@@ -3001,5 +3019,23 @@ describe('签名 URL 过期的一次性自动恢复', () => {
     await tick()
     expect(audio.play).toHaveBeenCalledTimes(2)
     expect(player.currentTrack?.id).toBe('b')
+  })
+
+  it('手动从头重播（不经 playTrack 的 seek 0 分支）清除本轮恢复标记，可再恢复一次', async () => {
+    const player = usePlayerStore()
+    cloud.getStreamUrl.mockResolvedValueOnce(stream({ url: 'http://mock/initial' }))
+    await player.setQueue([t('a', 'demo')], 0)
+    await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(1))
+    startedOf()()
+    cloud.getStreamUrl.mockResolvedValueOnce(stream({ url: 'http://mock/recovered-1' }))
+    loadErrorOf()({ sounded: true, position: 10, code: 'url-expired' })
+    await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(2))
+    // 恢复后的新播放还没出声用户就按了上一首：单曲队列走 seek 0 重播，不经 playTrack
+    await player.playPrev(USER_PREV)
+    expect(audio.seek).toHaveBeenCalledWith(0, true)
+    cloud.getStreamUrl.mockResolvedValueOnce(stream({ url: 'http://mock/recovered-2' }))
+    loadErrorOf(-1)({ sounded: true, position: 11, code: 'url-expired' })
+    await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(3))
+    expect(playArgs()[0]).toEqual({ kind: 'url', url: 'http://mock/recovered-2' })
   })
 })

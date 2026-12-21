@@ -4,6 +4,7 @@ import type { StreamInfo } from '@/types/cloudProvider'
 import type { AudioSource } from '@/types/audioSource'
 import {
   createPlaybackPreloader,
+  PRELOAD_EXPIRY_SAFETY_MS,
   PRELOAD_SETTLE_TIMEOUT_MS,
   PRELOAD_STREAM_TTL_MS,
   type PreloaderDeps,
@@ -17,8 +18,15 @@ function cloud(id: string): Track {
   return { id, title: id, artist: 'x', album: 'x', duration: 180, filePath: '', source: 'demo' }
 }
 
-function stream(id: string): StreamInfo {
-  return { url: `https://cdn/${id}`, br: 320000, type: 'mp3', size: null, level: 'exhigh' }
+function stream(id: string, expiresAt?: number | null): StreamInfo {
+  return {
+    url: `https://cdn/${id}`,
+    br: 320000,
+    type: 'mp3',
+    size: null,
+    level: 'exhigh',
+    ...(expiresAt === undefined ? {} : { expiresAt }),
+  }
 }
 
 /** 引擎认预载用的键：本地是路径，网络是地址 */
@@ -228,6 +236,77 @@ describe('播放预载调度', () => {
 
     clock += PRELOAD_STREAM_TTL_MS
     expect(preloader.peekPrepared(cloud('x'))).toBeNull()
+  })
+
+  it('按插件给的 expiresAt 判新鲜度：安全余量外可认领，进了余量就作废并放掉预载', async () => {
+    const preloader = createPlaybackPreloader(deps)
+    const expiresAt = clock + PRELOAD_EXPIRY_SAFETY_MS + 1000
+    preloader.sync([cloud('x')], true)
+    await flush()
+    cloudResults.get('x')?.resolve(stream('x', expiresAt))
+    await flush()
+    standbyReady.get('https://cdn/x')?.resolve(true)
+    await flush()
+
+    clock = expiresAt - PRELOAD_EXPIRY_SAFETY_MS - 1
+    expect(preloader.peekPrepared(cloud('x'))).not.toBeNull()
+    expect(preloader.takeStream(cloud('x'))).toEqual({ kind: 'ready', stream: stream('x', expiresAt) })
+  })
+
+  it('expiresAt 进入安全余量即过期：takeStream 返回 null 并 dropStandby，peekPrepared 不给', async () => {
+    const preloader = createPlaybackPreloader(deps)
+    const expiresAt = clock + PRELOAD_EXPIRY_SAFETY_MS + 1000
+    preloader.sync([cloud('x')], true)
+    await flush()
+    cloudResults.get('x')?.resolve(stream('x', expiresAt))
+    await flush()
+    standbyReady.get('https://cdn/x')?.resolve(true)
+    await flush()
+
+    clock = expiresAt - PRELOAD_EXPIRY_SAFETY_MS
+    expect(preloader.peekPrepared(cloud('x'))).toBeNull()
+    expect(preloader.takeStream(cloud('x'))).toBeNull()
+    expect(deps.dropStandby).toHaveBeenCalledWith('https://cdn/x')
+  })
+
+  it('按 expiresAt 过期的条目在 sync 时放掉并重新取流', async () => {
+    const preloader = createPlaybackPreloader(deps)
+    const expiresAt = clock + PRELOAD_EXPIRY_SAFETY_MS + 1000
+    preloader.sync([cloud('x')], true)
+    await flush()
+    cloudResults.get('x')?.resolve(stream('x', expiresAt))
+    await flush()
+
+    clock = expiresAt - PRELOAD_EXPIRY_SAFETY_MS
+    preloader.sync([cloud('x')], true)
+    expect(deps.releaseStandbys).toHaveBeenLastCalledWith(new Map())
+    await flush()
+    expect(deps.resolveCloud).toHaveBeenCalledTimes(2)
+  })
+
+  it('expiresAt 缺失或 null 时回退 PRELOAD_STREAM_TTL_MS', async () => {
+    const preloader = createPlaybackPreloader(deps)
+    preloader.sync([cloud('x')], true)
+    await flush()
+    cloudResults.get('x')?.resolve(stream('x', null))
+    await flush()
+    standbyReady.get('https://cdn/x')?.resolve(true)
+    await flush()
+
+    clock = PRELOAD_STREAM_TTL_MS - 1
+    expect(preloader.peekPrepared(cloud('x'))).not.toBeNull()
+    expect(preloader.takeStream(cloud('x'))).toEqual({ kind: 'ready', stream: stream('x', null) })
+  })
+
+  it('取流返回时就已经过期：fillBand 不拿失效地址去排引擎预载', async () => {
+    clock = 100_000
+    const preloader = createPlaybackPreloader(deps)
+    preloader.sync([cloud('x')], true)
+    await flush()
+    cloudResults.get('x')?.resolve(stream('x', clock + PRELOAD_EXPIRY_SAFETY_MS - 1))
+    await flush()
+    expect(deps.prepareStandby).not.toHaveBeenCalled()
+    expect(deps.onPreparedChange).not.toHaveBeenCalled()
   })
 
   // 换了歌，原来的邻居不再是邻居：它缓冲的数据当场放掉，正在跑的那一轮也让位，不再接着准备旧带里剩下的

@@ -507,13 +507,23 @@ export function toOnlineMvPlaybackVM(value: unknown, pluginId: string): OnlineMv
   })
 }
 
-function streamInfo(raw: Raw): StreamInfo {
+function streamInfo(raw: Raw, drops: DropLog): StreamInfo {
+  const expiresRaw = raw.expiresAt
+  let expiresAt: number | null = null
+  if (expiresRaw !== undefined && expiresRaw !== null) {
+    if (typeof expiresRaw === 'number' && Number.isFinite(expiresRaw) && expiresRaw > 0) {
+      expiresAt = expiresRaw
+    } else {
+      drops.record({ what: 'stream.expiresAt', reason: '不是有限正数，已忽略' })
+    }
+  }
   return {
     url: requireString(raw, 'url', 'stream', MAX_URL_CHARS),
     br: optionalNumber(raw, 'br'),
     type: optionalString(raw, 'type', 'stream', MAX_NAME_CHARS),
     size: optionalNumber(raw, 'size'),
     level: optionalString(raw, 'level', 'stream', MAX_NAME_CHARS),
+    expiresAt,
   }
 }
 
@@ -525,7 +535,7 @@ export function toStreamInfo(
   if (value === null || value === undefined) return null
   return collect(pluginId, 'stream', drops => {
     try {
-      return streamInfo(asObject(value, 'stream'))
+      return streamInfo(asObject(value, 'stream'), drops)
     } catch (error) {
       drops.record({ what: 'stream', message: describe(error) })
       return null
@@ -547,7 +557,7 @@ export function toStreamResolution(
       const raw = asObject(value, 'streamResolution')
       switch (raw.kind) {
         case 'stream':
-          return streamInfo(raw)
+          return streamInfo(raw, drops)
         case 'unavailable':
           return { unavailableReason: requireString(raw, 'reason', 'streamResolution', MAX_NAME_CHARS) }
         default:

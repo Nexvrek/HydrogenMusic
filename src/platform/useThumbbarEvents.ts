@@ -2,7 +2,7 @@
 // 没有缩略图按钮的平台上这些事件永远不会来，监听挂着无害，所以这里不按平台开关
 import { watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { listenTauriSingleton } from '@/services/tauriEvents'
 import { usePlayerStore } from '@/stores/playerStore'
 import { debugFileLog } from '@/utils/debug'
 
@@ -24,27 +24,14 @@ export function useThumbbarEvents() {
     { immediate: true },
   )
 
-  // HMR 防叠加：listen() 是异步的，旧代次的 promise 可能在清理后才 resolve，用代次号判断，过期代次 resolve 到的监听器当场注销而不是入表
-  const w = window as unknown as {
-    __thumbbar_gen?: number
-    __thumbbar_unlistens?: Array<() => void>
-  }
-  const gen = (w.__thumbbar_gen = (w.__thumbbar_gen ?? 0) + 1)
-  if (w.__thumbbar_unlistens) {
-    for (const fn of w.__thumbbar_unlistens) fn()
-  }
-  const unlistens: Array<() => void> = []
-  w.__thumbbar_unlistens = unlistens
-
-  function track(p: Promise<() => void>) {
-    p.then(u => {
-      if (w.__thumbbar_gen === gen) unlistens.push(u)
-      else u() // 过期代次：立即注销，防泄漏
+  // 三个事件各自一个槽位，同事件重注册由 listenTauriSingleton 接管，HMR 不叠加
+  const [prevEvent, nextEvent, playPauseEvent] = THUMBBAR_EVENTS
+  const listen = (event: string, handler: () => void) => {
+    void listenTauriSingleton(event, 'thumbbar', handler).catch(error => {
+      void debugFileLog('thumbbar', 'listen-failed', { event, error: String(error) })
     })
   }
-
-  const [prevEvent, nextEvent, playPauseEvent] = THUMBBAR_EVENTS
-  track(listen(prevEvent, () => { player.playPrev({ kind: 'user-transport', surface: 'thumbbar' }) }))
-  track(listen(nextEvent, () => { player.playNext({ kind: 'user-transport', surface: 'thumbbar' }) }))
-  track(listen(playPauseEvent, () => { player.togglePlay('thumbbar') }))
+  listen(prevEvent, () => { player.playPrev({ kind: 'user-transport', surface: 'thumbbar' }) })
+  listen(nextEvent, () => { player.playNext({ kind: 'user-transport', surface: 'thumbbar' }) })
+  listen(playPauseEvent, () => { player.togglePlay('thumbbar') })
 }

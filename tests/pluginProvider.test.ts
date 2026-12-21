@@ -1041,6 +1041,63 @@ describe('子代次与会话代次正交叠加', () => {
     expect(await provider.getStreamUrl('1', 'exhigh')).toMatchObject({ level: null })
   })
 
+  it('取流透传 expiresAt，非法值忽略成 null 并留丢弃记录', async () => {
+    const provider = createPluginProvider(summary())
+    mocks.callPlugin.mockResolvedValueOnce({
+      url: 'https://example.com/a.mp3',
+      br: 320000,
+      type: 'mp3',
+      size: null,
+      level: 'standard',
+      expiresAt: 1700000000000,
+    })
+    expect(await provider.getStreamUrl('1', 'standard')).toMatchObject({ expiresAt: 1700000000000 })
+
+    mocks.callPlugin.mockResolvedValueOnce({
+      url: 'https://example.com/a.mp3',
+      br: 320000,
+      type: 'mp3',
+      size: null,
+      level: 'standard',
+      expiresAt: -1,
+    })
+    expect(await provider.getStreamUrl('1', 'standard')).toMatchObject({ expiresAt: null })
+    expect(mocks.errorFileLog).toHaveBeenCalledWith(
+      'plugin',
+      'invalid-entries',
+      expect.objectContaining({ dropped: 1 }),
+    )
+
+    const provider6 = createPluginProvider(summary({}, true, 6))
+    mocks.errorFileLog.mockClear()
+    mocks.callPlugin.mockResolvedValueOnce({
+      kind: 'stream',
+      url: 'https://example.com/b.mp3',
+      br: 128000,
+      type: 'mp3',
+      size: null,
+      level: 'standard',
+      expiresAt: 1700000000001,
+    })
+    expect(await provider6.getStreamUrl('1', 'standard')).toMatchObject({ expiresAt: 1700000000001 })
+
+    mocks.callPlugin.mockResolvedValueOnce({
+      kind: 'stream',
+      url: 'https://example.com/b.mp3',
+      br: 128000,
+      type: 'mp3',
+      size: null,
+      level: 'standard',
+      expiresAt: 'soon',
+    })
+    expect(await provider6.getStreamUrl('1', 'standard')).toMatchObject({ expiresAt: null })
+    expect(mocks.errorFileLog).toHaveBeenCalledWith(
+      'plugin',
+      'invalid-entries',
+      expect.objectContaining({ dropped: 1 }),
+    )
+  })
+
   // 6 级起取流走 resolveStream：放不了时插件给原因，宿主原样带出去，不再只剩一句"无法播放"
   it('6 级插件取流走 resolveStream，放不了的原因带回来', async () => {
     const provider = createPluginProvider(summary({}, true, 6))

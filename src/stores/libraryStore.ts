@@ -222,7 +222,7 @@ export const useLibraryStore = defineStore('library', () => {
       useNoticeStore().push('设置保存失败，未做任何更改', { type: 'error' })
       return
     }
-    ownershipGen++ // 根真的加上了才作废在途整表重扫（旧快照不含新根，整表替换会丢掉本次的歌）
+    commitOwnership({ kind: 'add-root' }) // 根真的加上了才作废在途整表重扫（旧快照不含新根，整表替换会丢掉本次的歌）
     // 复核基线只记删除事件，不用全局代次：期间的下载入库/添加文件/另一个目录的扫描都是合法新增（mergeTracks 增量合并互不干扰），不该把这次扫描作废
     const seq = trackRemovalBaseline()
     const verifyBase = verifySeq
@@ -291,7 +291,7 @@ export const useLibraryStore = defineStore('library', () => {
     const seq = trackRemovalBaseline()
     return runQueuedImport(async () => {
       // 发起之后的删除事件覆盖这些路径的话，旧结果整体扔掉，不能把已删的内容又合并回去还持久化了。只看跟自己相关的删除，无关删除都不该把这次取消掉
-      ownershipGen++ // 作废在途整表重扫（重扫的旧快照里没有本次新增，整表替换会把它丢了）
+      commitOwnership({ kind: 'add-tracks' }) // 作废在途整表重扫（重扫的旧快照里没有本次新增，整表替换会把它丢了）
       try {
         const metas = await getTrackMetadata(paths)
         // 删除事件只作废被覆盖的路径：批内删了 A 不能把 B 的导入也静默取消掉，逐路径过滤（同 scanFolder 的逐文件复核模式），全被覆盖才整体返回
@@ -371,7 +371,7 @@ export const useLibraryStore = defineStore('library', () => {
     // 基线在发起时取，理由同 addFiles：排队期间的用户移除必须能作废这次导入
     const seq = trackRemovalBaseline()
     return runQueuedImport(async () => {
-      ownershipGen++ // 作废在途整表重扫
+      commitOwnership({ kind: 'add-tracks' }) // 作废在途整表重扫
       try {
         const metas = await getTrackMetadata([path])
         if (removedSince(seq, [path])) return 'stale' as const
@@ -399,6 +399,18 @@ export const useLibraryStore = defineStore('library', () => {
 
   // 库所有权代次：扫描根/曲目集合的每次变更递增。后台重扫按开始时的所有权构建结果，提交前复核代次：扫描期间用户删了扫描根/移除了曲目时，旧扫描结果整体丢弃，不得把已删根的曲目重新写回并持久化成幽灵数据
   let ownershipGen = 0
+  // 曲库所有权唯一写入口：改变根集合/曲目集合/灰白裁决的路径必须经 commitOwnership 推进代次。
+  // remove-* 变体必填 covers，非删除变体带 covers?: never（联合的对象字面量多余属性检查不严格，显式 never 才能让编译器拒绝给非删除变体传 covers）
+  type RemovalMutationKind =
+    | 'remove-root'
+    | 'remove-track'
+    | 'remove-extra'
+    | 'remove-all-unavailable'
+    | 'remove-deleted-file'
+  type NonRemovalMutationKind = 'add-root' | 'detach-subroot' | 'add-tracks' | 'verify-verdict'
+  type OwnershipMutation =
+    | { kind: NonRemovalMutationKind; covers?: never }
+    | { kind: RemovalMutationKind; covers: (path: string) => boolean }
   // 删除事件表：每次删除类操作（删根/删曲目/删已删文件）记一条"覆盖哪些路径"的判断。
   // 在途的导入/单根扫描完成时只问"我的目标路径被我开始之后的删除覆盖了吗"，命中才作废。删无关目录/无关歌曲不影响别人，全局代次闸刀砍太宽（一次无关删除就把合法导入取消了）
   let removalSeq = 0
@@ -411,6 +423,10 @@ export const useLibraryStore = defineStore('library', () => {
       return
     }
     removalEvents.push({ seq: removalSeq, covers })
+  }
+  function commitOwnership(mutation: OwnershipMutation): void {
+    ownershipGen++
+    if (mutation.covers !== undefined) recordRemoval(mutation.covers)
   }
   function removedSince(seq: number, paths: string[]): boolean {
     return removalEvents.some(e => e.seq > seq && paths.some(p => e.covers(p)))
@@ -614,7 +630,7 @@ export const useLibraryStore = defineStore('library', () => {
     }
     if (verdict !== 'unknown') {
       // 现场核对的状态变更作废在途整表重扫：重扫开始前拍的旧状态迟到提交，会把刚核对出的结果又反转回去
-      ownershipGen++
+      commitOwnership({ kind: 'verify-verdict' })
       persist()
     }
     return verdict
@@ -657,9 +673,8 @@ export const useLibraryStore = defineStore('library', () => {
   function removeAllUnavailable() {
     const targets = tracks.value.filter(t => t.unavailable)
     if (targets.length === 0) return
-    ownershipGen++
     const keys = new Set(targets.map(t => windowsPathKey(t.filePath)))
-    recordRemoval(p => keys.has(windowsPathKey(p)))
+    commitOwnership({ kind: 'remove-all-unavailable', covers: p => keys.has(windowsPathKey(p)) })
     for (const t of targets) excludedKeys.value.add(trackKey(t))
     tracks.value = tracks.value.filter(t => !t.unavailable)
     extraFiles.value = extraFiles.value.filter(p => !keys.has(windowsPathKey(p)))
@@ -699,15 +714,18 @@ export const useLibraryStore = defineStore('library', () => {
     }
     if (!existed) return
     // 删除确实发生了才作废别人：设置事务成功是删除成立的标志
-    ownershipGen++ // 作废在途整表重扫（根集合变了）
     if (coveredByOther) {
       // 删被父根覆盖的子根只是从列表拿掉条目，内容一首没删，不发内容删除事件：该目录下的在途导入/扫描照常有效（父根还拥有这片路径）
+      commitOwnership({ kind: 'detach-subroot' })
       persist()
       return
     }
     // 顶层根删除 = 该目录下全部消失：纯按路径处理，不区分扫描/手动导入/下载入库等所有权来源，手动导入清单同步清理。
     // 组件级祖先判断见 isPathInsideFolder（字符串前缀会误伤 C:\Music2）
-    recordRemoval(p => windowsPathKey(p) === removedKey || isPathInsideFolder(p, path)) // 内容真的删了，作废目标在该目录下的在途导入/扫描
+    commitOwnership({
+      kind: 'remove-root',
+      covers: p => windowsPathKey(p) === removedKey || isPathInsideFolder(p, path),
+    }) // 内容真的删了，作废目标在该目录下的在途导入/扫描
     tracks.value = tracks.value.filter(t => !isPathInsideFolder(t.filePath, path))
     extraFiles.value = extraFiles.value.filter(p => !isPathInsideFolder(p, path))
     persist()
@@ -717,9 +735,8 @@ export const useLibraryStore = defineStore('library', () => {
   function removeTrack(trackId: string) {
     const target = tracks.value.find(t => t.id === trackId)
     if (!target) return
-    ownershipGen++
     const targetKey = windowsPathKey(target.filePath)
-    recordRemoval(p => windowsPathKey(p) === targetKey) // 只作废同一文件的在途导入，无关导入不受影响
+    commitOwnership({ kind: 'remove-track', covers: p => windowsPathKey(p) === targetKey }) // 只作废同一文件的在途导入，无关导入不受影响
     excludedKeys.value.add(trackKey(target))
     tracks.value = tracks.value.filter(t => t.id !== trackId)
     extraFiles.value = extraFiles.value.filter(p => windowsPathKey(p) !== targetKey)
@@ -736,8 +753,7 @@ export const useLibraryStore = defineStore('library', () => {
       removeTrack(target.id)
       return
     }
-    ownershipGen++
-    recordRemoval(p => windowsPathKey(p) === key)
+    commitOwnership({ kind: 'remove-extra', covers: p => windowsPathKey(p) === key })
     excludedKeys.value.add(trackKey({ source: 'local', id: localTrackIdFromPath(path) }))
     extraFiles.value = extraFiles.value.filter(p => windowsPathKey(p) !== key)
     persist()
@@ -745,9 +761,9 @@ export const useLibraryStore = defineStore('library', () => {
 
   // 硬盘文件已被下载管理删除：移除直接引用，但不加入排除名单，重新下载后允许重扫复活
   async function removeDeletedFile(filePath: string): Promise<boolean> {
-    ownershipGen++
+    // 无条件推进代次并记删除事件，不按库里有没有这条记录分支：在途 rescanAll 可能已扫到这个新文件还没提交（库里尚无记录），跳过提交会让重扫把已删文件写回库
     const removedKey = windowsPathKey(filePath)
-    recordRemoval(p => windowsPathKey(p) === removedKey)
+    commitOwnership({ kind: 'remove-deleted-file', covers: p => windowsPathKey(p) === removedKey })
     tracks.value = tracks.value.filter(track => windowsPathKey(track.filePath) !== removedKey)
     extraFiles.value = extraFiles.value.filter(path => windowsPathKey(path) !== removedKey)
     return persist()

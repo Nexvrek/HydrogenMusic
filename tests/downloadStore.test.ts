@@ -2,44 +2,55 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { Track } from '@/types/track'
 
-const mocks = vi.hoisted(() => ({
-  getProvider: vi.fn(),
-  selectedQuality: vi.fn((): string => 'standard'),
-  getStreamUrl: vi.fn(),
-  downloadSong: vi.fn(),
-  pauseDownload: vi.fn(async () => undefined),
-  cancelDownload: vi.fn(async () => undefined),
-  deleteDownloadedFile: vi.fn(),
-  getDownloadedFile: vi.fn(),
-  saveAppData: vi.fn(async () => true),
-  releaseLocalFile: vi.fn(() => ({ filePath: '', wasCurrent: false, gen: 1 })),
-  restoreReleasedLocalFile: vi.fn(),
-  purgeLocalFile: vi.fn(),
-  removeDeletedFile: vi.fn(async () => true),
-  // 返回类型跟生产签名写全，别按默认返回值推成单一结果。
-  // 推窄了的话另外两态的用例连喂都喂不进来，而那两态本来就有用例在盯着
-  importDownloadedFile: vi.fn(
-    async (): Promise<'saved' | 'persist-failed' | 'stale'> => 'saved',
-  ),
-  sessionFlush: vi.fn(async () => undefined),
-}))
+const mocks = vi.hoisted(() => {
+  const releaseToken = Symbol('release')
+  return {
+    getProvider: vi.fn(),
+    selectedQuality: vi.fn((): string => 'standard'),
+    getStreamUrl: vi.fn(),
+    downloadSong: vi.fn(),
+    pauseDownload: vi.fn(async () => undefined),
+    cancelDownload: vi.fn(async () => undefined),
+    deleteDownloadedFile: vi.fn(),
+    getDownloadedFile: vi.fn(),
+    saveAppData: vi.fn(async () => true),
+    releaseToken,
+    releaseLocalFile: vi.fn(() => ({ filePath: '', wasCurrent: true, releaseToken, playGenAtRelease: 1 })),
+    restoreReleasedLocalFile: vi.fn(),
+    purgeLocalFile: vi.fn(),
+    removeDeletedFile: vi.fn(async () => true),
+    // 返回类型跟生产签名写全，别按默认返回值推成单一结果。
+    // 推窄了的话另外两态的用例连喂都喂不进来，而那两态本来就有用例在盯着
+    importDownloadedFile: vi.fn(
+      async (): Promise<'saved' | 'persist-failed' | 'stale'> => 'saved',
+    ),
+    sessionFlush: vi.fn(async () => undefined),
+    loadAppData: vi.fn(async (_name: string) => ({ status: 'missing' as const })),
+    tauriListen: vi.fn(
+      async (_event: string, _handler: (event: { payload: unknown }) => void): Promise<() => void> => () => {},
+    ),
+  }
+})
 
 vi.mock('@/services/cloudProviders', () => ({
   getProvider: mocks.getProvider,
   selectedQuality: mocks.selectedQuality,
 }))
 vi.mock('@/services/appData', () => ({
-  loadAppData: vi.fn(async () => null),
+  loadAppData: mocks.loadAppData,
   saveAppData: mocks.saveAppData,
 }))
 vi.mock('@/services/flushRegistry', () => ({ registerFlush: vi.fn() }))
-vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => vi.fn()) }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.tauriListen }))
 vi.mock('@/stores/playerStore', () => ({
   usePlayerStore: () => ({
     releaseLocalFile: mocks.releaseLocalFile,
     restoreReleasedLocalFile: mocks.restoreReleasedLocalFile,
     purgeLocalFile: mocks.purgeLocalFile,
   }),
+  noReleaseCredential: (filePath: string) => ({ filePath, wasCurrent: false }),
+  withReleasedFilePath: (released: { filePath: string; wasCurrent: boolean }, filePath: string) =>
+    released.wasCurrent ? { ...released, filePath } : { filePath, wasCurrent: false },
 }))
 vi.mock('@/stores/libraryStore', () => ({
   useLibraryStore: () => ({
@@ -60,6 +71,7 @@ vi.mock('@/services/tauriCommands', () => ({
 }))
 
 import { useDownloadStore } from '@/stores/downloadStore'
+import { resetTauriSingletonListenersForTest } from '@/services/tauriEvents'
 
 function track(id: string): Track {
   return {
@@ -81,6 +93,7 @@ function deferred<T>() {
 
 describe('downloadStore 串行下载', () => {
   beforeEach(() => {
+    resetTauriSingletonListenersForTest()
     setActivePinia(createPinia())
     vi.clearAllMocks()
     mocks.selectedQuality.mockReturnValue('standard')
@@ -351,11 +364,44 @@ describe('downloadStore 串行下载', () => {
 
     expect(await downloads.deleteCompletedTask('dl_external')).toBe(true)
     expect(mocks.getDownloadedFile).toHaveBeenCalledWith('dl_external')
-    // 收尾拿的是出门时那张凭据（带令牌代次），路径以回执为准
+    // 收尾拿的是出门时那张凭据（带令牌身份与释放代次），路径以回执为准
     expect(mocks.purgeLocalFile).toHaveBeenCalledWith(
-      expect.objectContaining({ filePath: 'C:\\downloads\\song.flac', gen: 1 }),
+      expect.objectContaining({ filePath: 'C:\\downloads\\song.flac', releaseToken: mocks.releaseToken, playGenAtRelease: 1 }),
     )
     expect(downloads.tasks).toHaveLength(0)
+  })
+
+  it('删除成功但没发起过释放事务：凭据按不持有令牌构造', async () => {
+    mocks.deleteDownloadedFile.mockResolvedValueOnce({
+      path: 'C:\\downloads\\song.flac',
+      deleted: true,
+      alreadyMissing: false,
+    })
+    const downloads = useDownloadStore()
+    downloads.tasks.push({
+      taskId: 'dl_nofile',
+      trackKey: 'demo:11',
+      source: 'demo',
+      trackId: '11',
+      title: 'song-11',
+      artist: 'artist',
+      album: 'album',
+      quality: 'lossless',
+      status: 'completed',
+      progress: 100,
+      receivedBytes: 1024,
+      totalBytes: 1024,
+      filename: 'song.flac',
+      filePath: null,
+      manifestPresent: false,
+      error: '',
+      createdAt: 1,
+      completedAt: 2,
+    })
+
+    expect(await downloads.deleteCompletedTask('dl_nofile')).toBe(true)
+    expect(mocks.releaseLocalFile).not.toHaveBeenCalled()
+    expect(mocks.purgeLocalFile).toHaveBeenCalledWith({ filePath: 'C:\\downloads\\song.flac', wasCurrent: false })
   })
 
   // 删除失败且清单里记录还在：把文件还给播放器，让它按最新意图恢复
@@ -421,5 +467,43 @@ describe('downloadStore 串行下载', () => {
     expect(await downloads.deleteCompletedTask('dl_missing')).toBe(true)
     expect(mocks.deleteDownloadedFile).toHaveBeenCalledWith('dl_missing')
     expect(mocks.getDownloadedFile).not.toHaveBeenCalled()
+  })
+
+  it('并发 hydrate 两次：仅后一次进度监听生效，前一次 unlisten 被调', async () => {
+    vi.useFakeTimers()
+    const win: Record<string, unknown> = {}
+    vi.stubGlobal('window', win)
+    vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+    const handlers: Array<(event: { payload: unknown }) => void> = []
+    const unlistens = [vi.fn(), vi.fn()]
+    let releaseSecond: () => void = () => {}
+    mocks.tauriListen
+      .mockImplementationOnce(async (_event, handler) => {
+        handlers.push(handler)
+        return unlistens[0]
+      })
+      .mockImplementationOnce((_event, handler) => {
+        handlers.push(handler)
+        return new Promise(resolve => {
+          releaseSecond = () => resolve(unlistens[1])
+        })
+      })
+    try {
+      const downloads = useDownloadStore()
+      const first = downloads.hydrate()
+      const second = downloads.hydrate()
+      await first
+      expect(handlers).toHaveLength(2)
+      expect(unlistens[0]).toHaveBeenCalledTimes(1)
+      expect(Object.keys(win)).toEqual(['__download_activity_handler'])
+
+      releaseSecond()
+      await second
+      expect(unlistens[1]).not.toHaveBeenCalled()
+    } finally {
+      resetTauriSingletonListenersForTest()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
   })
 })
