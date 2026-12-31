@@ -234,13 +234,29 @@ export const useUpdaterStore = defineStore('updater', () => {
   }
 
   async function start() {
-    await listenTauriSingleton<UpdateStatus>(UPDATE_STATUS_CHANGED_EVENT, 'updater', payload => {
-      acceptStatus(payload)
-    })
+    // 启动初始化由 main.ts 直接触发（不等待、不接 rejection），每一步失败只留痕，不能抛出未捕获 rejection，也不能阻断后面的步骤
+    try {
+      await listenTauriSingleton<UpdateStatus>(UPDATE_STATUS_CHANGED_EVENT, 'updater', payload => {
+        acceptStatus(payload)
+      })
+    } catch (e) {
+      void errorFileLog('updater', 'start-failed', { step: 'listen', error: String(e) })
+    }
 
-    acceptStatus(await getUpdateStatus<UpdateStatus>())
-    // Rust 侧在返回前已写"已展示"标记；关闭公告因此不需要任何回执
-    notice.value = await getEmergencyNotice<EmergencyNotice>()
+    try {
+      acceptStatus(await getUpdateStatus<UpdateStatus>())
+    } catch (e) {
+      // 取不到初始状态就保持默认值，用户手动点检查更新照常可用
+      void errorFileLog('updater', 'start-failed', { step: 'status', error: String(e) })
+    }
+
+    try {
+      // Rust 侧在返回前已写"已展示"标记；关闭公告因此不需要任何回执
+      notice.value = await getEmergencyNotice<EmergencyNotice>()
+    } catch (e) {
+      void errorFileLog('updater', 'start-failed', { step: 'notice', error: String(e) })
+    }
+
     if (useSettingsStore().automaticUpdatesEnabled) scheduleNext(3000)
   }
 

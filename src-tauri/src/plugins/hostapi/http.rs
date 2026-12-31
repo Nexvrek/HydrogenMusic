@@ -3,7 +3,7 @@
 // 三条红线都在这个文件里：
 //
 // 域名权限精确匹配。不支持子域通配，manifest 写了哪个 host 就只能连哪个。
-//    scheme 强制 https，只给 127.0.0.1 和 localhost 放行 http（测试需要，这个例外本身也有测试）。
+//    scheme 强制 https，只有测试构建额外给 127.0.0.1 和 localhost 放行 http（本地回环 mock server 需要，生产构建不生效）。
 //
 // 重定向每一跳都重新校验：只在发起前查一次白名单的话，白名单里的域回一个 302 指向任意地址，请求照样带着 cookie 打过去了。
 //    所以用 redirect::Policy::custom，闭包里捕获这个插件的 hosts，出白名单立刻 error。
@@ -627,10 +627,11 @@ fn host_allowed(hosts: &[String], url: &Url) -> bool {
     hosts.contains(&host)
 }
 
-/// https 强制。放行本地回环的 http 是给测试用的，回环地址出不了本机，不构成明文传输风险
+/// https 强制。只有测试构建额外放行本地回环的 http（127.0.0.1 / localhost），给单测里的本地 mock server 用，生产构建一律 https
 fn check_scheme(url: &Url) -> Result<(), String> {
     match url.scheme() {
         "https" => Ok(()),
+        #[cfg(test)]
         "http" if matches!(url.host_str(), Some("127.0.0.1") | Some("localhost")) => Ok(()),
         other => Err(format!("协议 {} 不被允许，只能用 https", other)),
     }

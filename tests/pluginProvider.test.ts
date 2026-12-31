@@ -164,6 +164,75 @@ describe('会话代次必须每次现读', () => {
     // 后端没清干净就保留现状，让 UI 报错可重试，不能装作已登出
     expect(provider.currentTracks).toHaveLength(1)
   })
+
+  it('登出后端失败时作废在途请求并复位全部加载标志，登录态与已有数据保留', async () => {
+    const provider = createPluginProvider(summary(ALL_CAPS, true, 4))
+    provider.loggedIn = true
+    const playlist = deferred<unknown>()
+    const search = deferred<unknown>()
+    const collect = deferred<unknown>()
+    const album = deferred<unknown>()
+    const artist = deferred<unknown>()
+    const artistTracks = deferred<unknown>()
+    mocks.callPlugin.mockImplementation((_id: string, method: string) => {
+      if (method === 'getPlaylistTracksPage') return playlist.promise
+      if (method === 'search') return search.promise
+      if (method === 'getSubAlbums') return collect.promise
+      if (method === 'getAlbum') return album.promise
+      if (method === 'getArtist') return artist.promise
+      if (method === 'getArtistTracksPage') return artistTracks.promise
+      return Promise.resolve(null)
+    })
+
+    const pending = [
+      provider.selectPlaylist!('p1'),
+      provider.search!('keyword'),
+      provider.fetchSubAlbums!(),
+      provider.selectAlbum!('a1'),
+      provider.selectArtist!('ar1'),
+      provider.getArtistTracksPage!('ar1', 0),
+    ]
+    // 追加页这两个标志没有天然的在途时机可造，直接置位验证同样被复位
+    provider.loadingMoreTracks = true
+    provider.searchLoadingMore = true
+    expect(provider.loadingTracks).toBe(true)
+    expect(provider.searching).toBe(true)
+    expect(provider.loadingCollect).toBe(true)
+    expect(provider.loadingAlbumTracks).toBe(true)
+    expect(provider.loadingArtist).toBe(true)
+    expect(provider.loadingArtistTracks).toBe(true)
+
+    mocks.logoutPlugin.mockRejectedValueOnce(new Error('删除凭证失败'))
+    await expect(provider.logout()).rejects.toThrow('删除凭证失败')
+
+    expect(provider.loadingTracks).toBe(false)
+    expect(provider.loadingMoreTracks).toBe(false)
+    expect(provider.searching).toBe(false)
+    expect(provider.searchLoadingMore).toBe(false)
+    expect(provider.loadingCollect).toBe(false)
+    expect(provider.loadingAlbumTracks).toBe(false)
+    expect(provider.loadingArtist).toBe(false)
+    expect(provider.loadingArtistTracks).toBe(false)
+    // 后端没清干净时登录态保留，UI 才能报错后重试
+    expect(provider.loggedIn).toBe(true)
+
+    // 被代次作废的旧请求稍后落地，不得写回数据，也不得把加载标志翻回 true
+    playlist.resolve({ tracks: [track('1')], total: 1, nextOffset: null })
+    search.resolve({ tracks: [track('2')], total: 1 })
+    collect.resolve([])
+    album.resolve({ album: { id: 'a1', name: '专辑' }, tracks: [track('3')] })
+    artist.resolve({ artist: { id: 'ar1', name: '歌手' }, topSongs: [], albums: [], onlineMvs: [] })
+    artistTracks.resolve({ tracks: [track('4')], total: 1, nextOffset: null })
+    await Promise.all(pending)
+
+    expect(provider.currentTracks).toEqual([])
+    expect(provider.searchResults).toEqual([])
+    expect(provider.subAlbums).toEqual([])
+    expect(provider.currentAlbum).toBeNull()
+    expect(provider.currentArtist).toBeNull()
+    expect(provider.artistTracks).toEqual([])
+    expect(provider.loggedIn).toBe(true)
+  })
 })
 
 // 不支持某能力 = 契约上对应字段不存在，不是存在但值为 undefined。

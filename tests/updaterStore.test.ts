@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
+const mocks = vi.hoisted(() => ({
+  errorFileLog: vi.fn(),
+}))
+
+vi.mock('@/utils/debug', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/utils/debug')>()
+  return { ...actual, errorFileLog: mocks.errorFileLog }
+})
+
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
 }))
@@ -159,6 +168,65 @@ describe('updaterStore 状态代次单调', () => {
     handlers[1]({ payload: statusOf('checking', 3) })
     expect(store.status.phase).toBe('checking')
     expect(unlistens[1]).not.toHaveBeenCalled()
+  })
+})
+
+describe('updaterStore 启动初始化容错', () => {
+  it('getUpdateStatus 失败时 start 不抛出，记录错误日志且仍调度自动检查', async () => {
+    vi.useFakeTimers()
+    try {
+      useSettingsStore().automaticUpdatesEnabled = true
+      const store = useUpdaterStore()
+      listenMock.mockResolvedValue(() => {})
+      invokeMock.mockImplementation(async (cmd: string) => {
+        if (cmd === 'get_update_status') throw new Error('读取状态失败')
+        return null
+      })
+
+      await expect(store.start()).resolves.toBeUndefined()
+      expect(mocks.errorFileLog).toHaveBeenCalledWith('updater', 'start-failed', {
+        step: 'status',
+        error: 'Error: 读取状态失败',
+      })
+      // 取不到初始状态时保持默认 idle，手动检查更新仍可用
+      expect(store.status.phase).toBe('idle')
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('getEmergencyNotice 失败时不影响已建立的监听、状态读取与后续调度', async () => {
+    vi.useFakeTimers()
+    try {
+      useSettingsStore().automaticUpdatesEnabled = true
+      const store = useUpdaterStore()
+      let emitStatus: ((s: UpdateStatus) => void) | undefined
+      listenMock.mockImplementation(async (_event, handler) => {
+        emitStatus = (s: UpdateStatus) => (handler as (e: { payload: UpdateStatus }) => void)({ payload: s })
+        return () => {}
+      })
+      invokeMock.mockImplementation(async (cmd: string) => {
+        if (cmd === 'get_update_status') return statusOf('idle', 1)
+        if (cmd === 'get_emergency_notice') throw new Error('读取公告失败')
+        return null
+      })
+
+      await expect(store.start()).resolves.toBeUndefined()
+      expect(store.status.phase).toBe('idle')
+      expect(store.status.seq).toBe(1)
+      expect(store.notice).toBeNull()
+      expect(mocks.errorFileLog).toHaveBeenCalledWith('updater', 'start-failed', {
+        step: 'notice',
+        error: 'Error: 读取公告失败',
+      })
+      // 公告失败不影响事件监听
+      emitStatus!(statusOf('checking', 2))
+      expect(store.status.phase).toBe('checking')
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

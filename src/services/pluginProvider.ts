@@ -180,8 +180,8 @@ export function createPluginProvider(
     },
 
     async logout() {
-      // 用户意图已经明确，先作废全部在途请求，即使后端失败也不许旧响应复活 UI
-      gen.session += 1
+      // 用户意图已经明确，先作废全部在途请求并清掉它们的加载标志，即使后端失败也不许旧响应复活 UI，也不能让 UI 卡在加载态
+      provider.invalidateRequests()
       const sg = gen.session
       // 后端清理先行：失败就抛出去让 UI 红震报错，前端状态一个字段都不动。静默吞掉会让下次启动悄悄复活登录态
       await logoutPlugin(id)
@@ -211,6 +211,7 @@ export function createPluginProvider(
       if (state.searchLoadingMore !== undefined) state.searchLoadingMore = false
       if (state.loadingCollect !== undefined) state.loadingCollect = false
       if (state.loadingAlbumTracks !== undefined) state.loadingAlbumTracks = false
+      if (state.loadingArtistTracks !== undefined) state.loadingArtistTracks = false
       if (state.loadingArtist !== undefined) state.loadingArtist = false
     },
 

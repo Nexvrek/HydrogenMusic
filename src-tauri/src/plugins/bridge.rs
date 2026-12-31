@@ -23,6 +23,8 @@ use crate::{dbg_log, err_log};
 
 /// 从 URL 装包的超时。包最大 4 MB，给足余量
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
+/// 从 URL 装包最多跟随的重定向次数
+const MAX_DOWNLOAD_REDIRECTS: usize = 10;
 
 /// 插件返回值序列化后的大小上限。一般方法交回的是一屏或一页（最多一千首）的数据，几百 KB，给到 4 MB
 const MAX_RESULT_BYTES: usize = 4 * 1024 * 1024;
@@ -278,13 +280,31 @@ pub fn read_package_file(path: &str) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("读取插件文件失败: {}", e))
 }
 
-/// URL 装包。强制 https，边下边数字节，超限立刻断开
+/// 下载重定向逐跳校验：目标必须是 https，跳数不超过上限。初始地址只在前置检查查一次，后续每一跳都得在这里复查，否则会被重定向降级成 http
+fn validate_download_redirect(url: &reqwest::Url, previous_hops: usize) -> Result<(), String> {
+    if previous_hops >= MAX_DOWNLOAD_REDIRECTS {
+        return Err("重定向次数过多".to_string());
+    }
+    if url.scheme() != "https" {
+        return Err("插件下载地址重定向目标必须是 https".to_string());
+    }
+    Ok(())
+}
+
+/// URL 装包。强制 https（重定向每一跳也查），边下边数字节，超限立刻断开
 pub async fn download_package(url: &str) -> Result<Vec<u8>, String> {
     let parsed = reqwest::Url::parse(url).map_err(|e| format!("URL 非法: {}", e))?;
     if parsed.scheme() != "https" {
         return Err("插件下载地址必须是 https".to_string());
     }
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        match validate_download_redirect(attempt.url(), attempt.previous().len()) {
+            Ok(()) => attempt.follow(),
+            Err(message) => attempt.error(message),
+        }
+    });
     let client = reqwest::Client::builder()
+        .redirect(redirect_policy)
         .timeout(DOWNLOAD_TIMEOUT)
         .build()
         .map_err(|e| format!("创建下载客户端失败: {}", e))?;
@@ -696,5 +716,27 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("https"), "{}", err);
+    }
+
+    #[test]
+    fn download_redirect_only_allows_https() {
+        let https = reqwest::Url::parse("https://cdn.example.com/pkg.hmplugin").unwrap();
+        assert!(validate_download_redirect(&https, 0).is_ok());
+
+        // https -> http 降级重定向必须拒绝
+        let downgrade = reqwest::Url::parse("http://cdn.example.com/pkg.hmplugin").unwrap();
+        let err = validate_download_redirect(&downgrade, 0).unwrap_err();
+        assert!(err.contains("https"), "{}", err);
+
+        let other_scheme = reqwest::Url::parse("ftp://cdn.example.com/pkg.hmplugin").unwrap();
+        assert!(validate_download_redirect(&other_scheme, 0).is_err());
+    }
+
+    #[test]
+    fn download_redirect_rejects_too_many_hops() {
+        let target = reqwest::Url::parse("https://cdn.example.com/pkg.hmplugin").unwrap();
+        assert!(validate_download_redirect(&target, MAX_DOWNLOAD_REDIRECTS - 1).is_ok());
+        let err = validate_download_redirect(&target, MAX_DOWNLOAD_REDIRECTS).unwrap_err();
+        assert_eq!(err, "重定向次数过多");
     }
 }
